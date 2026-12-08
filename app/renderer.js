@@ -43,6 +43,18 @@ let accountAction = '';
 let accountError = '';
 let pendingChatId = null;
 const chatErrors = new Map();
+const openTabs = new Set(state.chatId ? [state.chatId] : []);
+const activityByChat = new Map();
+let localStatus = {};
+let checkingLocal = false;
+let projectStatusRequest = 0;
+let fileRequest = 0;
+const fileLocations = new Map();
+const actionLabels = {
+  list: 'Список файлов', read: 'Чтение файла', write: 'Запрос на запись файла',
+  terminal: 'Запрос на запуск команды', screen: 'Запрос снимка экрана',
+  click: 'Запрос клика', type_text: 'Запрос ввода текста',
+};
 
 const messageText = (message) => typeof message === 'string' ? message : message.content;
 const messageRole = (message) => typeof message === 'string' ? 'user' : message.role;
@@ -80,11 +92,13 @@ function changeSelection(projectId, chatId = null, focus = false) {
   draftByChat.set(draftKey(), prompt.value);
   state.projectId = projectId;
   state.chatId = chatId;
+  if (chatId) openTabs.add(chatId);
   save();
   render();
   prompt.value = draftByChat.get(draftKey()) ?? '';
   byId('main').scrollTop = 0;
   if (focus) prompt.focus();
+  refreshLocalStatus();
 }
 
 function row(title, marker, select, current = false) {
@@ -115,6 +129,14 @@ function render() {
   byId('projects').replaceChildren(...state.projects.map((item) => (
     row(item.name, projectMarker(item), () => changeSelection(item.id), item.id === project.id)
   )));
+  byId('project-rail').replaceChildren(...state.projects.map((item) => {
+    const button = create('button', '', Array.from(item.name)[0].toLocaleUpperCase('ru'));
+    button.title = item.name;
+    button.setAttribute('aria-label', item.name);
+    button.setAttribute('aria-current', String(item.id === project.id));
+    button.onclick = () => changeSelection(item.id);
+    return button;
+  }));
   byId('recent').replaceChildren(...chats.map(chatRow));
   if (!chats.length) byId('recent').append(create('p', 'empty-nav', 'Чаты проекта появятся здесь'));
 
@@ -131,7 +153,6 @@ function render() {
   byId('context-instructions').textContent = project.instructions || 'Добавь правила, общие для всех чатов проекта.';
 
   byId('welcome').hidden = Boolean(chat);
-  byId('suggestions').hidden = Boolean(chat);
   const conversation = byId('conversation');
   conversation.hidden = !chat;
   document.querySelector('.workspace').classList.toggle('in-chat', Boolean(chat));
@@ -154,7 +175,25 @@ function render() {
     }
   }
   byId('composer').querySelector('.send').disabled = Boolean(pendingChatId);
+  const tabs = Array.from(openTabs, (id) => state.chats.find((item) => item.id === id)).filter(Boolean);
+  byId('session-tabs').replaceChildren(...tabs.map((item) => {
+    const tab = create('div', item.id === chat?.id ? 'session-tab selected' : 'session-tab');
+    const label = create('button', 'tab-label', item.title);
+    label.title = item.title;
+    label.onclick = () => changeSelection(item.projectId, item.id);
+    const close = create('button', 'tab-close', '×');
+    close.setAttribute('aria-label', 'Закрыть вкладку ' + item.title);
+    close.onclick = () => {
+      openTabs.delete(item.id);
+      if (item.id === state.chatId) changeSelection(project.id);
+      else render();
+    };
+    tab.append(label, close);
+    return tab;
+  }));
+  byId('stop-run').hidden = !pendingChatId;
   renderConnection();
+  renderLocalStatus();
 }
 
 function setContext(visible) {
@@ -376,6 +415,7 @@ async function requestReply(chat, project) {
   try {
     const result = await window.chatgpt.reply({
       model: state.modelId,
+      project: project.id,
       messages: chat.messages.slice(-60).map((message) => ({ role: messageRole(message), content: messageText(message) })),
       instructions: project.instructions,
     });
@@ -407,6 +447,137 @@ async function loadConnection() {
     if (connection.sharing) await listModels();
   }, 'Проверяю подключение…');
 }
+
+function renderLocalStatus() {
+  const project = activeProject();
+  const status = localStatus.project === project.id ? localStatus : {};
+  byId('workspace-project').textContent = project.name + ' / Локально';
+  byId('workspace-path').textContent = status.path || '';
+  byId('folder-status').textContent = status.path || 'Папка не выбрана.';
+  byId('revoke-folder').hidden = !status.path;
+  byId('choose-folder').disabled = checkingLocal || status.workspaceAvailable !== true;
+  byId('file-tools-status').textContent = status.workspaceAvailable === false
+    ? 'Изоляция проекта недоступна на этой системе.'
+    : status.path ? 'Файлы проекта доступны. Запись и команды требуют разрешения.'
+      : 'Выбери папку во вкладке «Проект».';
+
+  byId('desktop-status').textContent = localStatus.desktopActive
+    ? 'Wayland: доступ включён. Снимки, клики и ввод требуют разрешения.'
+    : localStatus.desktopAvailable === false ? 'Поддерживается в сеансе Linux Wayland.' : 'Доступ выключен.';
+  const desktop = byId('toggle-desktop');
+  desktop.textContent = localStatus.desktopActive ? 'Завершить доступ' : 'Поделиться через Wayland';
+  desktop.disabled = checkingLocal || localStatus.desktopAvailable !== true;
+  byId('tools-button').classList.toggle('desktop-active', Boolean(localStatus.desktopActive));
+  byId('tools-button').querySelector('span').textContent = localStatus.desktopActive ? 'Экран подключён' : 'Разрешения';
+
+  const activity = activityByChat.get(activeChat()?.id) ?? [];
+  byId('tool-activity').replaceChildren(...(activity.length ? activity : ['Здесь появятся запросы агента.'])
+    .map((label) => create('p', '', label)));
+}
+
+async function refreshLocalStatus() {
+  const project = activeProject().id;
+  const request = ++projectStatusRequest;
+  try {
+    const result = await window.localTools.status(project);
+    if (result.ok && request === projectStatusRequest && project === activeProject().id) {
+      localStatus = { ...result.value, project };
+      renderLocalStatus();
+      if (!byId("browser-panel").hidden) browseFiles();
+    }
+  } catch {
+    // The local service can become unavailable if the app is closing.
+  }
+}
+
+async function changeLocalStatus(action) {
+  if (checkingLocal) return;
+  checkingLocal = true;
+  renderLocalStatus();
+  try {
+    const result = await action(activeProject().id);
+    if (!result.ok) notify(result.error);
+  } catch {
+    notify('Не удалось изменить разрешение.');
+  } finally {
+    checkingLocal = false;
+    await refreshLocalStatus();
+    renderLocalStatus();
+  }
+}
+
+async function browseFiles(location = fileLocations.get(activeProject().id) ?? { path: '.', action: 'list' }) {
+  const project = activeProject().id;
+  const request = ++fileRequest;
+  const entries = byId('file-entries');
+  byId('file-location').textContent = location.path === '.' ? 'Рабочая папка' : location.path;
+  byId('file-up').disabled = location.path === '.';
+  if (!localStatus.path || localStatus.project !== project) {
+    entries.replaceChildren(create('p', '', 'Сначала выбери рабочую папку во вкладке «Проект».'));
+    return;
+  }
+  fileLocations.set(project, location);
+  entries.replaceChildren(create('p', '', 'Загружаю…'));
+  try {
+    const result = await window.localTools.browse({ project, ...location });
+    if (request !== fileRequest || project !== activeProject().id) return;
+    if (!result.ok || result.value.startsWith('Action failed:')) {
+      entries.replaceChildren(create('p', '', 'Не удалось прочитать файл или папку.'));
+      return;
+    }
+    if (location.action === 'read') {
+      entries.replaceChildren(create('pre', 'file-preview', result.value));
+      return;
+    }
+    const items = JSON.parse(result.value);
+    const buttons = items.sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name)).map((item) => {
+      const button = create('button', 'nav-row', (item.directory ? '▸ ' : '· ') + item.name);
+      button.title = item.name;
+      button.onclick = () => {
+        const path = location.path === '.' ? item.name : location.path + '/' + item.name;
+        browseFiles({ path, action: item.directory ? 'list' : 'read' });
+      };
+      return button;
+    });
+    entries.replaceChildren(...(buttons.length ? buttons : [create('p', '', 'Папка пуста.')]));
+  } catch {
+    if (request === fileRequest) entries.replaceChildren(create('p', '', 'Не удалось открыть рабочую папку.'));
+  }
+}
+
+byId('file-up').onclick = () => {
+  const current = fileLocations.get(activeProject().id)?.path ?? '.';
+  browseFiles({ path: current.split('/').slice(0, -1).join('/') || '.', action: 'list' });
+};
+
+function openPanel(panel) {
+  setContext(true);
+  for (const button of document.querySelectorAll('[data-panel]')) {
+    const selected = panel === button.dataset.panel;
+    button.setAttribute('aria-current', String(selected));
+    byId(button.dataset.panel).hidden = !selected;
+  }
+  if (panel === 'browser-panel') browseFiles();
+}
+
+for (const button of document.querySelectorAll('[data-panel]')) {
+  button.onclick = () => openPanel(button.dataset.panel);
+}
+byId('choose-folder').onclick = () => changeLocalStatus(window.localTools.chooseWorkspace);
+byId('revoke-folder').onclick = () => changeLocalStatus(window.localTools.revokeWorkspace);
+byId('toggle-desktop').onclick = () => changeLocalStatus(localStatus.desktopActive
+  ? window.localTools.disableDesktop : window.localTools.enableDesktop);
+byId('tools-button').onclick = () => openPanel('tools-panel');
+byId('stop-run').onclick = () => window.localTools.stop();
+byId('rail-settings').onclick = openSettings;
+byId('home-button').onclick = () => changeSelection(activeProject().id, null, true);
+window.localTools.onActivity((name) => {
+  if (!pendingChatId || !Object.hasOwn(actionLabels, name)) return;
+  const activity = activityByChat.get(pendingChatId) ?? [];
+  activityByChat.set(pendingChatId, [...activity.slice(-19), actionLabels[name]]);
+  renderLocalStatus();
+});
+window.addEventListener('focus', refreshLocalStatus);
 
 byId('new-chat').addEventListener('click', () => changeSelection(activeProject().id, null, true));
 byId('new-project').addEventListener('click', addProject);
@@ -445,6 +616,7 @@ byId('composer').addEventListener('submit', (event) => {
       messages: [],
     };
     state.chatId = chat.id;
+    openTabs.add(chat.id);
   } else {
     state.chats.splice(state.chats.indexOf(chat), 1);
   }
@@ -464,12 +636,6 @@ prompt.addEventListener('keydown', (event) => {
     byId('composer').requestSubmit();
   }
 });
-for (const button of byId('suggestions').querySelectorAll('button')) {
-  button.addEventListener('click', () => {
-    prompt.value = button.dataset.prompt;
-    prompt.focus();
-  });
-}
 document.addEventListener('keydown', (event) => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey || dialog.open) return;
   const key = event.key.toLowerCase();
@@ -486,3 +652,4 @@ document.addEventListener('keydown', (event) => {
 render();
 setContext(!matchMedia('(max-width: 930px)').matches);
 loadConnection();
+refreshLocalStatus();

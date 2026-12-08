@@ -3,6 +3,8 @@ const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const chatgpt = require('./chatgpt.cjs');
+const local = require('./local-tools.cjs');
+let currentRun = null;
 
 app.setName('Harness');
 
@@ -16,38 +18,113 @@ if (app.getPath('userData') === newProfile && !existsSync(newProfile) && existsS
 const appFile = path.join(__dirname, 'index.html');
 const appUrl = pathToFileURL(appFile).href;
 
-function handleChatGPT(channel, action) {
-  ipcMain.handle('chatgpt:' + channel, async (event, input) => {
+function handle(channel, action, errorText) {
+  ipcMain.handle(channel, async (event, input) => {
     if (event.senderFrame?.url !== appUrl || event.senderFrame !== event.sender.mainFrame) {
       return { ok: false, error: 'Действие доступно в основном окне Harness.' };
     }
     try {
-      return { ok: true, value: await action(input) };
+      return { ok: true, value: await action(input, event.sender) };
     } catch (error) {
       return {
         ok: false,
         error: error instanceof chatgpt.ChatGPTError
           ? error.message
-          : 'Не удалось связаться с ChatGPT. Проверь подключение и повтори попытку.',
+          : errorText,
       };
     }
   });
 }
+
+function handleChatGPT(channel, action) {
+  handle('chatgpt:' + channel, action, 'Не удалось связаться с ChatGPT. Проверь подключение и повтори попытку.');
+}
+
+function handleLocal(channel, action) {
+  handle('local:' + channel, action, 'Действие недоступно или не было разрешено.');
+}
+
+function verifyProject(project) {
+  if (typeof project !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(project)) {
+    throw new chatgpt.ChatGPTError('Не удалось определить проект.');
+  }
+}
+
+function cancelRun() {
+  currentRun?.controller.abort();
+}
+
+async function localStatus(project) {
+  verifyProject(project);
+  return {
+    path: local.workspace(project),
+    workspaceAvailable: local.workspaceAvailable(),
+    desktopAvailable: local.desktopAvailable(),
+    desktopActive: await local.desktopStatus(),
+  };
+}
+
+handleLocal('status', localStatus);
+handleLocal('browse', ({ project, action, path: file }) => {
+  verifyProject(project);
+  return local.browse(project, action, file);
+});
+handleLocal('choose-workspace', async (project, sender) => {
+  verifyProject(project);
+  if (!local.workspaceAvailable()) return localStatus(project);
+  await local.chooseWorkspace(BrowserWindow.fromWebContents(sender), project);
+  return localStatus(project);
+});
+handleLocal('revoke-workspace', (project) => {
+  verifyProject(project);
+  if (currentRun?.project === project) cancelRun();
+  local.revokeWorkspace(project);
+  return localStatus(project);
+});
+handleLocal('enable-desktop', async (project) => {
+  verifyProject(project);
+  await local.startDesktop();
+  return localStatus(project);
+});
+handleLocal('disable-desktop', (project) => {
+  verifyProject(project);
+  cancelRun();
+  local.closeDesktop();
+  return localStatus(project);
+});
+handleLocal('stop', cancelRun);
 
 handleChatGPT('status', chatgpt.status);
 handleChatGPT('sign-in', (newAccount) => chatgpt.signIn(newAccount === true));
 handleChatGPT('sign-out', chatgpt.signOut);
 handleChatGPT('models', chatgpt.models);
 handleChatGPT('manage-usage', chatgpt.manageUsage);
-handleChatGPT('reply', (input) => {
-  const { model, messages, instructions } = input ?? {};
+handleChatGPT('reply', async (input, sender) => {
+  const { model, messages, instructions, project } = input ?? {};
   const valid = typeof model === 'string' && /^[a-zA-Z0-9._:-]{1,120}$/.test(model)
     && Array.isArray(messages) && messages.length >= 1 && messages.length <= 60
     && messages.every((entry) => entry && ['user', 'assistant'].includes(entry.role)
       && typeof entry.content === 'string' && entry.content.length <= 100_000)
     && messages.at(-1).role === 'user' && typeof instructions === 'string' && instructions.length <= 4000;
   if (!valid) throw new chatgpt.ChatGPTError('Не удалось подготовить сообщение для ChatGPT.');
-  return chatgpt.reply({ model, messages, instructions });
+  verifyProject(project);
+  if (currentRun) throw new chatgpt.ChatGPTError('Дождись завершения текущей задачи или останови её.');
+  const controller = new AbortController();
+  const run = { controller, project };
+  currentRun = run;
+  const window = BrowserWindow.fromWebContents(sender);
+  try {
+    return await chatgpt.reply({
+      model, messages, instructions, signal: controller.signal,
+      tools: local.approvedTools(project),
+      runTool: local.toolRunner({ window, project, signal: controller.signal }),
+      report: (name) => {
+        if (!sender.isDestroyed()) sender.send('local:activity', name);
+      },
+    });
+  } finally {
+    if (currentRun === run) currentRun = null;
+  }
 });
 
 function openWindow() {
@@ -58,7 +135,7 @@ function openWindow() {
     height: 980,
     minWidth: 760,
     minHeight: 620,
-    backgroundColor: '#faf9f6',
+    backgroundColor: '#161616',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -70,6 +147,10 @@ function openWindow() {
 
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
+  window.once('closed', () => {
+    cancelRun();
+    local.closeDesktop();
+  });
   window.once('ready-to-show', () => window.show());
   window.loadFile(appFile);
 }

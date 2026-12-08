@@ -8,3 +8,16 @@ contextBridge.exposeInMainWorld('chatgpt', {
   reply: (request) => ipcRenderer.invoke('chatgpt:reply', request),
   manageUsage: () => ipcRenderer.invoke('chatgpt:manage-usage'),
 });
+
+contextBridge.exposeInMainWorld('localTools', {
+  status: (project) => ipcRenderer.invoke('local:status', project),
+  chooseWorkspace: (project) => ipcRenderer.invoke('local:choose-workspace', project),
+  revokeWorkspace: (project) => ipcRenderer.invoke('local:revoke-workspace', project),
+  enableDesktop: (project) => ipcRenderer.invoke('local:enable-desktop', project),
+  disableDesktop: (project) => ipcRenderer.invoke('local:disable-desktop', project),
+  stop: () => ipcRenderer.invoke('local:stop'),
+  browse: (request) => ipcRenderer.invoke('local:browse', request),
+  onActivity: (callback) => {
+    ipcRenderer.on('local:activity', (_event, name) => callback(name));
+  },
+});

@@ -6,12 +6,18 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
   <title>Harness</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="opencode.css">
   <script src="renderer.js" defer></script>
 </head>
 <body>
   <div class="shell">
+    <nav class="rail" aria-label="Быстрый доступ">
+      <button id="home-button" class="rail-home" type="button" aria-label="Новый чат" title="Новый чат">H</button>
+      <div id="project-rail" class="rail-list"></div>
+      <button id="rail-settings" class="rail-bottom" type="button" aria-label="Настройки" title="Настройки">⚙</button>
+    </nav>
     <aside class="sidebar" aria-label="Навигация">
-      <div class="brand"><span class="brand-mark" aria-hidden="true"></span><strong>Harness</strong></div>
+      <div class="brand"><strong>Harness</strong></div>
       <button id="new-chat" class="new-chat"><span aria-hidden="true">＋</span> Новый чат <kbd>Ctrl N</kbd></button>
       <button id="find-chat" class="nav-button"><span class="icon" aria-hidden="true">⌕</span> Поиск <kbd>Ctrl K</kbd></button>
 
@@ -33,16 +39,15 @@
 
     <header class="topbar">
       <div id="breadcrumb" class="breadcrumb"></div>
-      <button id="toggle-context" class="outline-button" aria-controls="context" aria-expanded="true"><span aria-hidden="true">◫</span> Контекст</button>
+      <nav id="session-tabs" class="session-tabs" aria-label="Открытые чаты"></nav>
+      <button id="toggle-context" class="outline-button" aria-controls="context" aria-expanded="true"><span aria-hidden="true">◫</span> Панель</button>
     </header>
 
     <main id="main" class="main">
       <div class="workspace">
         <section id="welcome" class="welcome">
-          <div class="project-emblem" aria-hidden="true"><span></span><i></i><b></b></div>
           <div id="project-label" class="eyebrow"></div>
-          <h1 id="welcome-title">С чего начнём?</h1>
-          <p>Начни чат или выбери проект на боковой панели.</p>
+          <h1 id="welcome-title">Новая сессия</h1>
         </section>
         <div id="conversation" class="conversation" aria-live="polite" hidden></div>
 
@@ -51,30 +56,62 @@
           <textarea id="prompt" rows="2" placeholder="Напиши, что нужно сделать…" maxlength="16000"></textarea>
           <div class="composer-bar">
             <button type="button" id="composer-model" class="composer-mode"><span aria-hidden="true">✦</span> <span id="model-name">Подключить ChatGPT</span></button>
-            <span class="composer-hint">Shift + Enter для новой строки</span>
+            <button type="button" id="tools-button" class="composer-mode">⌘ <span>Разрешения</span></button>
+            <span class="composer-hint">Shift + Enter</span>
+            <button type="button" id="stop-run" class="outline-button" hidden>Остановить</button>
             <button type="submit" class="send" aria-label="Отправить сообщение" title="Отправить сообщение">↑</button>
           </div>
         </form>
 
-        <section id="suggestions" class="suggestions" aria-label="Примеры задач">
-          <button data-prompt="Помоги составить план первой версии для этого проекта."><span class="suggestion-icon mint" aria-hidden="true">✓</span><strong>Разложить задачу</strong><small>Составить план работы</small></button>
-          <button data-prompt="Давай разберёмся в вопросе. Для начала уточни, что я хочу выяснить."><span class="suggestion-icon lavender" aria-hidden="true">⌕</span><strong>Изучить тему</strong><small>Разобраться в вопросе</small></button>
-          <button data-prompt="Помоги улучшить текст. Я пришлю черновик следующим сообщением."><span class="suggestion-icon peach" aria-hidden="true">≋</span><strong>Подготовить текст</strong><small>Поработать над черновиком</small></button>
-        </section>
+        <div class="workspace-meta"><span id="workspace-project"></span><span id="workspace-path"></span></div>
       </div>
     </main>
 
     <aside id="context" class="context" aria-label="Контекст проекта">
-      <div class="context-heading"><h2>Контекст проекта</h2><button id="close-context" class="icon-button" aria-label="Скрыть контекст" title="Скрыть контекст">×</button></div>
-      <div class="context-project"><span id="context-icon" class="project-dot"></span><div><strong id="context-name"></strong><small id="context-count"></small></div></div>
-      <div class="context-section">
-        <h3>Инструкции</h3>
-        <p id="context-instructions"></p>
-        <button id="edit-instructions" class="text-button">Редактировать <span aria-hidden="true">↗</span></button>
+      <div class="context-heading">
+        <nav class="panel-tabs" aria-label="Панель проекта">
+          <button type="button" data-panel="files-panel" aria-current="true">Проект</button>
+          <button type="button" data-panel="browser-panel" aria-current="false">Файлы</button>
+          <button type="button" data-panel="tools-panel" aria-current="false">Разрешения</button>
+        </nav>
+        <button id="close-context" class="icon-button" aria-label="Скрыть панель" title="Скрыть панель">×</button>
       </div>
-      <div class="context-section">
-        <h3>Память</h3>
-        <div class="memory-card"><span aria-hidden="true">◎</span><div><strong>По мере необходимости</strong><small>Поиск по чатам проекта запланирован.</small></div></div>
+      <div id="files-panel">
+        <div class="context-project"><span id="context-icon" class="project-dot"></span><div><strong id="context-name"></strong><small id="context-count"></small></div></div>
+        <div class="context-section">
+          <h3>Рабочая папка</h3>
+          <p id="folder-status">Папка не выбрана.</p>
+          <div class="settings-controls">
+            <button id="choose-folder" class="outline-button" type="button">Выбрать папку</button>
+            <button id="revoke-folder" class="text-button" type="button" hidden>Отозвать доступ</button>
+          </div>
+        </div>
+        <div class="context-section">
+          <h3>Инструкции</h3>
+          <p id="context-instructions"></p>
+          <button id="edit-instructions" class="text-button">Редактировать <span aria-hidden="true">↗</span></button>
+        </div>
+      </div>
+      <div id="browser-panel" hidden>
+        <div class="file-toolbar">
+          <button type="button" id="file-up" class="outline-button" aria-label="На уровень выше">↑</button>
+          <strong id="file-location">Рабочая папка</strong>
+        </div>
+        <div id="file-entries" class="file-entries"></div>
+      </div>
+      <div id="tools-panel" hidden>
+        <section class="context-project tool-status">
+          <div><strong>Файлы и терминал</strong><small id="file-tools-status">Доступ появится после выбора папки.</small></div>
+        </section>
+        <section class="context-section">
+          <h3>Экран, мышь и клавиатура</h3>
+          <p id="desktop-status">Доступ выключен.</p>
+          <button id="toggle-desktop" class="outline-button desktop-button" type="button">Поделиться через Wayland</button>
+        </section>
+        <section class="context-section">
+          <h3>Действия в сессии</h3>
+          <div id="tool-activity" class="tool-activity"><p>Здесь появятся запросы агента.</p></div>
+        </section>
       </div>
       <div class="context-footer"><span></span> История хранится на устройстве</div>
     </aside>

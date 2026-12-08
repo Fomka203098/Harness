@@ -27,10 +27,6 @@ h1, h2, h3, p { margin: 0; }
 .sidebar { grid-area: 1 / 1 / 3 / 2; background: var(--sidebar); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 24px 16px 14px; min-height: 0; }
 .brand { display: flex; align-items: center; gap: 11px; margin: 0 7px 27px; }
 .brand strong { font-size: 19px; letter-spacing: -.5px; }
-.brand-mark { width: 31px; height: 31px; border-radius: 10px; background: #245641; position: relative; }
-.brand-mark::before, .brand-mark::after { content: ""; position: absolute; border: 1.5px solid #f1f8ea; width: 12px; height: 12px; border-radius: 4px; transform: rotate(45deg); }
-.brand-mark::before { top: 6px; left: 7px; }
-.brand-mark::after { bottom: 6px; right: 7px; }
 .new-chat, .nav-button { display: flex; align-items: center; gap: 9px; border: 0; text-align: left; min-height: 41px; border-radius: 8px; padding: 0 10px; font-weight: 630; }
 .new-chat { background: var(--green); color: #fff; box-shadow: 0 3px 8px #214c2920; }
 .new-chat:hover { background: #1d4737; }
@@ -73,14 +69,8 @@ kbd { line-height: 1.4; font-family: inherit; font-size: 10px; margin-left: auto
 .workspace { min-height: 100%; max-width: 830px; margin: auto; display: flex; flex-direction: column; justify-content: center; padding: 48px 45px 64px; }
 .workspace.in-chat { justify-content: space-between; padding-top: 38px; padding-bottom: 25px; }
 .welcome { text-align: center; margin-bottom: 31px; }
-.project-emblem { width: 96px; height: 96px; margin: 0 auto 25px; position: relative; display: grid; place-items: center; border: 1px solid #d9e4d7; border-radius: 27px; background: linear-gradient(145deg, #f8faf2, #dcebdd); box-shadow: inset 0 1px #fff, 0 12px 28px #2b62331b; }
-.project-emblem :is(span, i, b) { position: absolute; width: 38px; height: 38px; border: 2px solid #548365; border-radius: 10px; transform: rotate(45deg); }
-.project-emblem span { translate: 0 -11px; }
-.project-emblem i { translate: 0 0; background: #e5eee1b0; }
-.project-emblem b { translate: 0 11px; background: #dceadb80; }
 .eyebrow { color: #486653; font-size: 11px; text-transform: uppercase; letter-spacing: 1.4px; font-weight: 740; margin-bottom: 6px; }
 h1 { font-family: Georgia, "DejaVu Serif", serif; font-size: clamp(38px, 4vw, 65px); font-weight: 500; letter-spacing: -.06em; line-height: 1.08; color: #202b23; margin-bottom: 14px; }
-.welcome p { color: #59665c; font-size: 15px; max-width: 430px; margin: auto; }
 .composer { border: 1px solid #dce2d8; background: #fffefa; border-radius: 17px; box-shadow: 0 14px 36px #354a2810, 0 2px 6px #354a2810; padding: 14px; }
 .composer:focus-within { border-color: #8eaa95; }
 .composer textarea { display: block; resize: vertical; width: 100%; min-height: 64px; max-height: 180px; padding: 6px 8px; border: 0; outline: 0; color: inherit; background: transparent; }
@@ -90,15 +80,6 @@ h1 { font-family: Georgia, "DejaVu Serif", serif; font-size: clamp(38px, 4vw, 65
 .composer-hint { color: #686e66; font-size: 11px; margin-left: auto; }
 .send { background: var(--green); color: #fff; border: 0; border-radius: 9px; height: 37px; width: 37px; font-size: 23px; line-height: 1; margin-left: auto; }
 .send:hover, .primary-button:hover { background: #1d4737; }
-.suggestions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
-.suggestions button { display: flex; align-items: flex-start; flex-direction: column; text-align: left; background: #fffefa; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
-.suggestions button:hover { border-color: #a7baab; background: #fbfcf7; }
-.suggestions strong { font-size: 12px; margin-top: 7px; }
-.suggestions small { font-size: 11px; color: var(--muted); margin-top: 2px; }
-.suggestion-icon { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 7px; font-size: 15px; }
-.mint { background: #e4eee0; color: #466c4c; }
-.lavender { background: #eee8f5; color: #6b517e; }
-.peach { background: #f4e8dc; color: #86583d; }
 .conversation { margin-bottom: 24px; }
 .conversation h1 { font-size: clamp(30px, 3vw, 46px); margin-bottom: 27px; overflow-wrap: anywhere; }
 .message { background: #e7efe4; border-radius: 16px 16px 4px 16px; margin: 0 0 12px auto; max-width: 90%; width: fit-content; padding: 12px 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -107,17 +88,16 @@ h1 { font-family: Georgia, "DejaVu Serif", serif; font-size: clamp(38px, 4vw, 65
 .context { grid-area: 2 / 3; background: #f8f8f3; border-left: 1px solid var(--line); padding: 21px 17px 17px; display: flex; flex-direction: column; overflow: auto; }
 .context-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 19px; }
 .context-heading h2 { font-size: 14px; font-weight: 740; }
-.context-project, .memory-card { display: flex; align-items: center; gap: 10px; padding: 10px; background: #fffefa; border: 1px solid var(--line); border-radius: 9px; }
+.context-project { display: flex; align-items: center; gap: 10px; padding: 10px; background: #fffefa; border: 1px solid var(--line); border-radius: 9px; }
 .context-project .project-dot { width: 29px; height: 29px; }
-.context-project strong, .memory-card strong { display: block; font-size: 12px; overflow-wrap: anywhere; }
-.context-project small, .memory-card small { display: block; font-size: 11px; color: var(--muted); }
+.context-project strong strong { display: block; font-size: 12px; overflow-wrap: anywhere; }
+.context-project small small { display: block; font-size: 11px; color: var(--muted); }
 .context-section { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 15px; }
 .context-section h3 { font-size: 12px; margin-bottom: 8px; }
 .context-section p { color: var(--muted); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .text-button { border: 0; background: transparent; color: var(--green); font-size: 11px; font-weight: 700; padding: 5px 0; margin-top: 5px; }
 .text-button:hover { text-decoration: underline; }
 .memory-card { align-items: flex-start; }
-.memory-card > span { color: #4a775c; font-size: 16px; }
 .context-footer { display: flex; align-items: center; gap: 7px; margin-top: auto; padding-top: 25px; color: #626e64; font-size: 11px; }
 .context-footer span { width: 7px; height: 7px; background: #689576; border-radius: 50%; }
 
