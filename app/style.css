@@ -149,3 +149,22 @@ dialog::backdrop { background: #1d2c2566; }
   .composer-hint { display: none; }
 }
 .empty-nav { color: var(--muted); font-size: 11px; padding: 5px 9px; }
+.connect-button {
+  border: 0;
+  background: #212121;
+  color: #fff;
+  border-radius: 8px;
+  min-height: 36px;
+  padding: 6px 12px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.connect-button:hover { background: #3a3a3a; }
+.account > span:nth-child(2) { min-width: 0; }
+.account strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.composer-mode:hover { background: #e7eee2; }
+.message.assistant { background: #fffefa; border: 1px solid var(--line); border-radius: 16px 16px 16px 4px; margin-left: 0; }
+.settings-item select { display: block; width: 100%; margin-top: 6px; border: 1px solid var(--line); border-radius: 6px; padding: 6px; background: #fffefa; color: inherit; font: inherit; }
+.settings-controls { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.settings-status { margin-top: 8px; color: var(--muted); font-size: 12px; }

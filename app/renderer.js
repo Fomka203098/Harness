@@ -37,6 +37,15 @@ const prompt = byId('prompt');
 const draftByChat = new Map();
 let submitDialog;
 let noticeTimer;
+let connection = { signedIn: false, sharing: false, registered: false, email: '' };
+let catalog = [];
+let accountAction = '';
+let accountError = '';
+let pendingChatId = null;
+const chatErrors = new Map();
+
+const messageText = (message) => typeof message === 'string' ? message : message.content;
+const messageRole = (message) => typeof message === 'string' ? 'user' : message.role;
 
 function save() {
   try {
@@ -74,6 +83,7 @@ function changeSelection(projectId, chatId = null, focus = false) {
   save();
   render();
   prompt.value = draftByChat.get(draftKey()) ?? '';
+  byId('main').scrollTop = 0;
   if (focus) prompt.focus();
 }
 
@@ -128,11 +138,23 @@ function render() {
   if (chat) {
     conversation.replaceChildren(
       create('h1', '', chat.title),
-      ...chat.messages.map((message) => create('div', 'message', message)),
-      create('p', 'conversation-status', 'Сообщения сохранены локально. Подключение ИИ запланировано.'),
+      ...chat.messages.map((message) => create('div', 'message ' + messageRole(message), messageText(message))),
     );
+    if (pendingChatId === chat.id) {
+      conversation.append(create('p', 'conversation-status', 'ChatGPT готовит ответ…'));
+    } else if (chatErrors.has(chat.id) || chat.messages.length && messageRole(chat.messages.at(-1)) === 'user') {
+      const error = create('div', 'conversation-status');
+      error.append(create('p', '', chatErrors.get(chat.id) ?? 'Ответ можно запросить из этого чата.'));
+      const retry = create('button', 'text-button', connection.sharing ? 'Запросить ответ' : 'Подключить ChatGPT');
+      retry.type = 'button';
+      retry.disabled = Boolean(pendingChatId);
+      retry.addEventListener('click', () => connection.sharing ? requestReply(chat, project) : openSettings());
+      error.append(retry);
+      conversation.append(error);
+    }
   }
-  byId('main').scrollTop = 0;
+  byId('composer').querySelector('.send').disabled = Boolean(pendingChatId);
+  renderConnection();
 }
 
 function setContext(visible) {
@@ -194,7 +216,7 @@ function search() {
   function showResults() {
     const query = input.value.trim().toLocaleLowerCase('ru');
     const matches = state.chats
-      .filter((chat) => [chat.title, ...chat.messages].some((value) => value.toLocaleLowerCase('ru').includes(query)))
+      .filter((chat) => [chat.title, ...chat.messages.map(messageText)].some((value) => value.toLocaleLowerCase('ru').includes(query)))
       .slice(0, 40);
     results.replaceChildren(...matches.map(chatRow));
     if (!matches.length) results.append(create('p', '', 'Подходящих чатов пока нет.'));
@@ -205,24 +227,196 @@ function search() {
   input.focus();
 }
 
+function renderConnection() {
+  const button = byId('connect-chatgpt');
+  button.hidden = connection.signedIn;
+  button.disabled = Boolean(accountAction);
+  byId('account-name').textContent = connection.signedIn ? connection.email || 'ChatGPT' : 'Локальный профиль';
+  byId('account-detail').textContent = connection.sharing ? 'Используется подписка ChatGPT' : 'Настройки приложения';
+  const selected = catalog.find((model) => model.id === state.modelId);
+  byId('model-name').textContent = selected?.name ?? (connection.sharing ? 'Выбрать модель' : 'Подключить ChatGPT');
+}
+
+function refreshSettings() {
+  render();
+  if (dialog.open && byId('dialog-title').textContent === 'Настройки') openSettings();
+}
+
+async function listModels() {
+  const result = await window.chatgpt.models();
+  if (!result.ok) {
+    accountError = result.error;
+    return;
+  }
+  catalog = result.value;
+  if (!catalog.some((model) => model.id === state.modelId)) {
+    state.modelId = catalog[0]?.id;
+    save();
+  }
+  if (!catalog.length) accountError = 'ChatGPT не вернул доступных моделей для этого подключения.';
+}
+
+async function runAccountAction(action, label) {
+  if (accountAction || pendingChatId) return;
+  accountAction = label;
+  accountError = '';
+  refreshSettings();
+  try {
+    await action();
+  } catch {
+    accountError = 'Не удалось завершить действие. Попробуй ещё раз.';
+  } finally {
+    accountAction = '';
+    refreshSettings();
+  }
+}
+
+async function connectAccount(newAccount = false) {
+  await runAccountAction(async () => {
+    const result = await window.chatgpt.signIn(newAccount);
+    if (!result.ok) {
+      accountError = result.error;
+      return;
+    }
+    connection = result.value;
+    catalog = [];
+    if (connection.sharing) await listModels();
+    if (connection.sharing && !accountError) notify('Подписка ChatGPT подключена.');
+  }, 'Заверши подключение в браузере…');
+}
+
 function openSettings() {
   const list = create('div', 'settings-list');
-  for (const [label, description] of [
-    ['OpenCode и вход через ChatGPT', 'Подключение запланировано.'],
-    ['Импорт чатов ChatGPT', 'Импорт из ZIP-экспорта запланирован.'],
-    ['Локальное хранилище', 'Проекты и сообщения сохраняются на этом устройстве.'],
-  ]) {
-    const item = create('div', 'settings-item');
-    item.append(create('strong', '', label), create('small', '', description));
-    list.append(item);
+  const account = create('div', 'settings-item');
+  account.append(create('strong', '', 'Подписка ChatGPT'));
+  const description = connection.sharing
+    ? 'Подключена · ' + (connection.email || 'аккаунт ChatGPT')
+    : connection.signedIn
+      ? 'Разреши Harness пользоваться твоей подпиской в браузере.'
+      : 'Войди через ChatGPT, чтобы использовать лимиты своей подписки.';
+  account.append(create('small', '', description));
+
+  if (catalog.length) {
+    const select = create('select');
+    select.setAttribute('aria-label', 'Модель ChatGPT');
+    for (const model of catalog) {
+      const option = create('option', '', model.name);
+      option.value = model.id;
+      select.append(option);
+    }
+    select.value = state.modelId;
+    select.disabled = Boolean(accountAction || pendingChatId);
+    select.addEventListener('change', () => {
+      state.modelId = select.value;
+      save();
+      renderConnection();
+    });
+    account.append(select);
   }
+
+  const controls = create('div', 'settings-controls');
+  function button(label, action, style = 'outline-button', availableWhileBusy = false) {
+    const control = create('button', style, label);
+    control.type = 'button';
+    control.disabled = !availableWhileBusy && Boolean(accountAction || pendingChatId);
+    control.addEventListener('click', action);
+    controls.append(control);
+    return control;
+  }
+  if (!connection.signedIn) {
+    const signIn = button('Continue with ChatGPT', () => connectAccount(), 'primary-button');
+    signIn.setAttribute('data-oai-siwc-button', '');
+    if (connection.registered) button('Другой аккаунт', () => connectAccount(true));
+  } else {
+    button('Подключить заново', () => connectAccount());
+    button('Выйти', () => runAccountAction(async () => {
+      const result = await window.chatgpt.signOut();
+      if (!result.ok) {
+        accountError = result.error;
+        return;
+      }
+      connection = result.value.status;
+      catalog = [];
+      if (!result.value.revoked) accountError = 'Локальный вход завершён. Отключение на стороне ChatGPT не подтверждено.';
+    }, 'Завершаю подключение…'));
+    if (connection.sharing && !catalog.length) {
+      button('Обновить модели', () => runAccountAction(listModels, 'Загружаю модели…'));
+    }
+  }
+  button('Управлять расходом', async () => {
+    const result = await window.chatgpt.manageUsage();
+    if (!result.ok) notify(result.error);
+  }, 'outline-button', true);
+  account.append(controls);
+  if (accountAction || accountError) {
+    const status = create('p', 'settings-status', accountAction || accountError);
+    status.setAttribute('role', 'status');
+    account.append(status);
+  }
+
+  const imports = create('div', 'settings-item');
+  imports.append(create('strong', '', 'Импорт чатов ChatGPT'), create('small', '', 'Импорт из ZIP-экспорта запланирован.'));
+  list.append(account, imports);
   openDialog('Настройки', list);
+}
+
+async function requestReply(chat, project) {
+  if (pendingChatId) return;
+  if (!connection.sharing || !state.modelId || !catalog.some((model) => model.id === state.modelId)) {
+    chatErrors.set(chat.id, 'Сообщение сохранено. Выбери подключение и модель ChatGPT для ответа.');
+    render();
+    openSettings();
+    return;
+  }
+
+  pendingChatId = chat.id;
+  chatErrors.delete(chat.id);
+  render();
+  byId('main').scrollTop = byId('main').scrollHeight;
+  try {
+    const result = await window.chatgpt.reply({
+      model: state.modelId,
+      messages: chat.messages.slice(-60).map((message) => ({ role: messageRole(message), content: messageText(message) })),
+      instructions: project.instructions,
+    });
+    if (result.ok) {
+      chat.messages.push({ role: 'assistant', content: result.value });
+      save();
+    } else {
+      chatErrors.set(chat.id, result.error);
+      const refreshed = await window.chatgpt.status();
+      if (refreshed.ok) connection = refreshed.value;
+    }
+  } catch {
+    chatErrors.set(chat.id, 'Не удалось получить ответ от ChatGPT. Попробуй ещё раз.');
+  } finally {
+    pendingChatId = null;
+    refreshSettings();
+    if (activeChat()?.id === chat.id) byId('main').scrollTop = byId('main').scrollHeight;
+  }
+}
+
+async function loadConnection() {
+  await runAccountAction(async () => {
+    const result = await window.chatgpt.status();
+    if (!result.ok) {
+      accountError = result.error;
+      return;
+    }
+    connection = result.value;
+    if (connection.sharing) await listModels();
+  }, 'Проверяю подключение…');
 }
 
 byId('new-chat').addEventListener('click', () => changeSelection(activeProject().id, null, true));
 byId('new-project').addEventListener('click', addProject);
 byId('find-chat').addEventListener('click', search);
 byId('settings').addEventListener('click', openSettings);
+byId('composer-model').addEventListener('click', openSettings);
+byId('connect-chatgpt').addEventListener('click', () => {
+  openSettings();
+  connectAccount();
+});
 byId('close-dialog').addEventListener('click', () => dialog.close());
 byId('edit-instructions').addEventListener('click', editInstructions);
 byId('toggle-context').addEventListener('click', () => setContext(byId('context').hidden));
@@ -237,7 +431,7 @@ byId('dialog-form').addEventListener('submit', (event) => {
 byId('composer').addEventListener('submit', (event) => {
   event.preventDefault();
   const message = prompt.value.trim();
-  if (!message) return;
+  if (!message || pendingChatId) return;
 
   const key = draftKey();
   let chat = activeChat();
@@ -262,6 +456,7 @@ byId('composer').addEventListener('submit', (event) => {
   render();
   byId('main').scrollTop = byId('main').scrollHeight;
   prompt.focus();
+  requestReply(chat, activeProject());
 });
 prompt.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
@@ -290,3 +485,4 @@ document.addEventListener('keydown', (event) => {
 
 render();
 setContext(!matchMedia('(max-width: 930px)').matches);
+loadConnection();

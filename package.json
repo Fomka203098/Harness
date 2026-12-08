@@ -1,7 +1,7 @@
 {
-  "name": "kontur-desktop",
-  "productName": "Контур",
-  "version": "0.1.0",
+  "name": "harness-desktop",
+  "productName": "Harness",
+  "version": "0.2.0",
   "private": true,
   "description": "Локальное настольное приложение для проектов и чатов с ИИ",
   "main": "app/main.cjs",
@@ -10,5 +10,9 @@
   },
   "devDependencies": {
     "electron": "45.6.1"
+  },
+  "dependencies": {
+    "jose": "6.3.0",
+    "openai": "7.71.0"
   }
 }

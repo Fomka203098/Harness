@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
-  <title>Контур</title>
+  <title>Harness</title>
   <link rel="stylesheet" href="style.css">
   <script src="renderer.js" defer></script>
 </head>
 <body>
   <div class="shell">
     <aside class="sidebar" aria-label="Навигация">
-      <div class="brand"><span class="brand-mark" aria-hidden="true"></span><strong>Контур</strong></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span><strong>Harness</strong></div>
       <button id="new-chat" class="new-chat"><span aria-hidden="true">＋</span> Новый чат <kbd>Ctrl N</kbd></button>
       <button id="find-chat" class="nav-button"><span class="icon" aria-hidden="true">⌕</span> Поиск <kbd>Ctrl K</kbd></button>
 
@@ -23,9 +23,10 @@
         <div class="section-label"><h2>Недавние чаты</h2></div>
         <div id="recent" class="nav-list"></div>
       </section>
+      <button id="connect-chatgpt" class="connect-button" type="button" data-oai-siwc-button>Continue with ChatGPT</button>
       <button id="settings" class="account">
-        <span class="account-icon" aria-hidden="true">К</span>
-        <span><strong>Локальный профиль</strong><small>Настройки приложения</small></span>
+        <span class="account-icon" aria-hidden="true">H</span>
+        <span><strong id="account-name">Локальный профиль</strong><small id="account-detail">Настройки приложения</small></span>
         <span class="account-end" aria-hidden="true">›</span>
       </button>
     </aside>
@@ -49,7 +50,7 @@
           <label class="sr-only" for="prompt">Сообщение</label>
           <textarea id="prompt" rows="2" placeholder="Напиши, что нужно сделать…" maxlength="16000"></textarea>
           <div class="composer-bar">
-            <span class="composer-mode"><span aria-hidden="true">✦</span> Агент</span>
+            <button type="button" id="composer-model" class="composer-mode"><span aria-hidden="true">✦</span> <span id="model-name">Подключить ChatGPT</span></button>
             <span class="composer-hint">Shift + Enter для новой строки</span>
             <button type="submit" class="send" aria-label="Отправить сообщение" title="Отправить сообщение">↑</button>
           </div>
@@ -75,7 +76,7 @@
         <h3>Память</h3>
         <div class="memory-card"><span aria-hidden="true">◎</span><div><strong>По мере необходимости</strong><small>Поиск по чатам проекта запланирован.</small></div></div>
       </div>
-      <div class="context-footer"><span></span> Макет · данные на устройстве</div>
+      <div class="context-footer"><span></span> История хранится на устройстве</div>
     </aside>
   </div>
 
