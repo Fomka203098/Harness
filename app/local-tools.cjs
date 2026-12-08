@@ -39,7 +39,7 @@ async function chooseWorkspace(window, project) {
     type: 'question',
     title: 'Доступ к рабочей папке',
     message: 'Разрешить агенту работать в этой папке?',
-    detail: grant.root + '\n\nТекст файлов, которые агент прочитает в ходе задачи, может быть отправлен ChatGPT. Запись и запуск команд запрашиваются отдельно.',
+    detail: grant.root + '\n\nТекст файлов, которые агент прочитает в ходе задачи, может быть отправлен ChatGPT. Запись и запуск команд регулируются режимом доступа текущего чата.',
     buttons: ['Разрешить до закрытия Harness', 'Отмена'],
     defaultId: 1,
     cancelId: 1,
@@ -225,12 +225,12 @@ const tool = (name, description, properties = {}) => ({
 const files = [
   tool('list', 'List entries in a directory of the approved workspace. Use . for its root.', fields('path')),
   tool('read', 'Read a UTF-8 text file in the approved workspace.', fields('path')),
-  tool('write', 'Replace or create a UTF-8 file in the approved workspace. Requires explicit approval.', fields('path', 'text')),
-  tool('terminal', 'Run a shell command in the approved workspace with read-only files, isolated temporary storage and no network. Requires explicit approval.', fields('command')),
+  tool('write', 'Replace or create a UTF-8 file in the approved workspace. Harness enforces the current chat permissions.', fields('path', 'text')),
+  tool('terminal', 'Run a shell command in the approved workspace with read-only files, isolated temporary storage and no network. Harness enforces the current chat permissions.', fields('command')),
 ];
 const systemFolders = ['desktop', 'documents', 'downloads'];
 const hostTerminal = tool('host_terminal',
-  'Execute one real shell command on the user’s Linux PC in the named folder. Use desktop for Рабочий стол/Desktop even without a project folder. Use relative paths from the selected folder, and writable=true when creating or changing files. Each command requires one native approval. Prefer creating new files without overwriting existing ones.', {
+  'Execute one real shell command on the user’s Linux PC in the named folder. Use desktop for Рабочий стол/Desktop even without a project folder. Use relative paths from the selected folder, and writable=true when creating or changing files. Harness asks for approval unless the current chat already has permission. Prefer creating new files without overwriting existing ones.', {
     folder: { type: 'string', enum: ['project', ...systemFolders] },
     command: { type: 'string' },
     writable: { type: 'boolean' },
@@ -240,7 +240,7 @@ const screen = [
   tool('click', 'Click one position in the latest approved screenshot, in its pixel coordinates. Requires a separate approval.', {
     x: { type: 'integer' }, y: { type: 'integer' }, target: { type: 'string' },
   }),
-  tool('type_text', 'Type literal text into the currently focused desktop field. Requires explicit approval. Use no shortcuts or newlines.', fields('text', 'target')),
+  tool('type_text', 'Type literal text into the currently focused desktop field. Harness enforces the current chat permissions. Use no shortcuts or newlines.', fields('text', 'target')),
 ];
 
 function approvedTools(project) {
@@ -271,7 +271,7 @@ function safeLabel(label) {
   return typeof label === 'string' ? label.replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 180) : '';
 }
 
-async function runApprovedCommand({ window, signal, project, grant, folder, command, writable = false }) {
+async function runApprovedCommand({ window, signal, project, grant, folder, command, writable = false, autoApprove }) {
   if (typeof command !== 'string' || !command.trim() || command.length > 2000 || command.includes('\0')) {
     return 'Invalid shell command.';
   }
@@ -291,12 +291,12 @@ async function runApprovedCommand({ window, signal, project, grant, folder, comm
     (character) => '\\u{' + character.codePointAt(0).toString(16) + '}');
   const access = writable ? 'Команда сможет менять файлы в этой папке.' : 'Папка доступна только для чтения.';
   const detail = target.root + '\n' + access + ' Сеть отключена. Результат команды получит ChatGPT.\n\n' + displayedCommand;
-  if (!await confirm(window, signal, 'Запустить команду на компьютере?', detail)) return 'The user denied this command.';
+  if (!autoApprove() && !await confirm(window, signal, 'Запустить команду на компьютере?', detail)) return 'The user denied this command.';
   if (projectFolder && target !== workspaces.get(project)) return 'Project access was revoked.';
   return sandbox(target, ['/bin/sh', '-c', command], { write: writable, signal });
 }
 
-function toolRunner({ window, project, signal }) {
+function toolRunner({ window, project, signal, autoApprove = () => false }) {
   const grant = workspaces.get(project);
   let frame = null;
   return async (name, args) => {
@@ -304,12 +304,12 @@ function toolRunner({ window, project, signal }) {
     if (name === 'host_terminal') {
       if (!workspaceAvailable() || typeof args.writable !== 'boolean') return 'The local terminal is unavailable.';
       return runApprovedCommand({ window, project, signal, grant,
-        folder: args.folder, command: args.command, writable: args.writable });
+        folder: args.folder, command: args.command, writable: args.writable, autoApprove });
     }
     if (files.some((item) => item.name === name)) {
       if (!grant || grant !== workspaces.get(project)) return 'Project access was revoked.';
       if (name === 'terminal') {
-        return runApprovedCommand({ window, project, signal, grant, folder: 'project', command: args.command });
+        return runApprovedCommand({ window, project, signal, grant, folder: 'project', command: args.command, autoApprove });
       }
       if (!validRelative(args.path)) return 'Use a relative path inside the project directory.';
       const write = name === 'write';
@@ -317,7 +317,7 @@ function toolRunner({ window, project, signal }) {
         if (typeof args.text !== 'string' || args.text.length > 60_000) return 'Invalid file content.';
         const detail = path.join(grant.root, args.path) + '\n\n' + args.text.slice(0, 2800)
           + (args.text.length > 2800 ? '\n…' : '');
-        if (!await confirm(window, signal, 'Записать файл проекта?', detail)) return 'The user denied this write.';
+        if (!autoApprove() && !await confirm(window, signal, 'Записать файл проекта?', detail)) return 'The user denied this write.';
         if (grant !== workspaces.get(project)) return 'Project access was revoked.';
       }
       return sandbox(grant, [python, '-I', '-c', workspaceHelper], {

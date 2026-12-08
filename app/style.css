@@ -90,8 +90,8 @@ h1 { font-family: Georgia, "DejaVu Serif", serif; font-size: clamp(38px, 4vw, 65
 .context-heading h2 { font-size: 14px; font-weight: 740; }
 .context-project { display: flex; align-items: center; gap: 10px; padding: 10px; background: #fffefa; border: 1px solid var(--line); border-radius: 9px; }
 .context-project .project-dot { width: 29px; height: 29px; }
-.context-project strong strong { display: block; font-size: 12px; overflow-wrap: anywhere; }
-.context-project small small { display: block; font-size: 11px; color: var(--muted); }
+.context-project strong { display: block; font-size: 12px; overflow-wrap: anywhere; }
+.context-project small { display: block; font-size: 11px; color: var(--muted); }
 .context-section { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 15px; }
 .context-section h3 { font-size: 12px; margin-bottom: 8px; }
 .context-section p { color: var(--muted); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }

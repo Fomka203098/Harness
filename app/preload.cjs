@@ -16,6 +16,8 @@ contextBridge.exposeInMainWorld('localTools', {
   enableDesktop: (project) => ipcRenderer.invoke('local:enable-desktop', project),
   disableDesktop: (project) => ipcRenderer.invoke('local:disable-desktop', project),
   stop: () => ipcRenderer.invoke('local:stop'),
+  chatAccess: (request) => ipcRenderer.invoke('local:chat-access', request),
+  setChatAccess: (request) => ipcRenderer.invoke('local:set-chat-access', request),
   browse: (request) => ipcRenderer.invoke('local:browse', request),
   onActivity: (callback) => {
     ipcRenderer.on('local:activity', (_event, name) => callback(name));

@@ -148,3 +148,60 @@ dialog, .settings-item { background: var(--oc-1000); border-color: var(--oc-800)
 .file-entries p { font-size: 11px; color: var(--muted); }
 .file-entries button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; font-size: 12px; }
 .file-preview { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 11px; }
+
+/* Desktop session chrome and expandable project navigation. */
+.shell {
+  --rail-width: 46px;
+  --navigation-width: 248px;
+  --panel-width: 295px;
+  grid-template-columns: var(--rail-width) var(--navigation-width) minmax(0, 1fr) var(--panel-width);
+}
+.shell.context-closed { --panel-width: 0px; grid-template-columns: var(--rail-width) var(--navigation-width) minmax(0, 1fr) var(--panel-width); }
+.shell.sidebar-closed { --navigation-width: 0px; }
+.shell.sidebar-closed .sidebar { display: none; }
+.sidebar { padding: 8px; }
+.brand { margin: 0 2px 6px; height: 28px; justify-content: space-between; }
+.brand strong { padding-left: 4px; }
+.sidebar .new-chat, .sidebar .nav-button { min-height: 28px; }
+.sidebar-scroll { flex: 1; overflow: auto; min-height: 0; padding-bottom: 12px; }
+.recent-section { margin: 13px 0 0; overflow: visible; }
+.project-group { min-width: 0; }
+.project-row { width: 100%; gap: 5px; }
+.project-chevron { width: 12px; color: var(--muted); font-size: 15px; line-height: 1; flex: 0 0 12px; text-align: center; }
+.project-chats { margin: 3px 0 5px 13px; padding-left: 7px; border-left: 1px solid var(--oc-900); display: grid; gap: 1px; }
+.project-chats .nav-row { min-height: 27px; padding-block: 4px; }
+.project-chats .project-new-chat { color: var(--oc-500); }
+.project-chats .project-new-chat:hover { color: var(--oc-200); }
+.topbar { gap: 3px; padding: 0 7px; justify-content: flex-start; }
+.session-tabs { flex: 0 1 auto; }
+.session-tab { min-width: 95px; max-width: 224px; background: #141414; }
+.session-tab.selected { border-top: 1px solid var(--oc-500); background: var(--oc-1000); }
+.session-tab .tab-label { text-align: left; padding-left: 10px; }
+.draft-tab { color: var(--oc-500); padding: 0 10px; font-size: 11px; }
+.topbar-spacer { flex: 1; }
+.topbar > .icon-button { flex: 0 0 25px; padding: 0; }
+#toggle-context[aria-expanded="true"] { color: var(--oc-200); background: var(--oc-1000); }
+.main { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+.session-heading { display: flex; align-items: center; justify-content: space-between; height: 38px; min-height: 38px; gap: 6px; padding: 0 13px; border-bottom: 1px solid var(--line); }
+.session-heading .breadcrumb { max-width: none; overflow: hidden; width: auto; }
+.breadcrumb > * { flex-shrink: 0; }
+.breadcrumb .breadcrumb-session { flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-heading .breadcrumb strong { flex-shrink: 1; max-width: min(22vw, 220px); }
+.workspace { width: 100%; min-height: 0; flex: 1; padding: 16px 27px 38px; }
+.workspace.in-chat { margin: 0 auto; padding-bottom: 15px; }
+.welcome { margin-bottom: 20px; }
+.conversation { overflow: auto; min-height: 0; margin-bottom: 12px; padding: 6px 7px 10px; }
+.message { padding: 9px 13px; }
+.message.assistant { width: auto; max-width: 100%; }
+#chat-access[aria-pressed="true"] { color: #f2cf76; background: #3a3120; border-color: #68552b; }
+.composer-bar .send { margin-left: auto; }
+#stop-run { margin-left: auto; }
+@media (max-width: 1100px) {
+  .shell { --rail-width: 42px; --navigation-width: 200px; --panel-width: 235px; }
+  .workspace { padding-inline: 16px; }
+  .panel-tabs { gap: 1px; }
+}
+@media (max-width: 930px) {
+  .shell { --rail-width: 38px; --navigation-width: 173px; --panel-width: 0px; }
+  .context { width: 240px; }
+}

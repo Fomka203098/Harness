@@ -31,6 +31,10 @@ function loadState() {
 }
 
 const state = loadState();
+const expandedProjects = new Set(Array.isArray(state.expandedProjects) ? state.expandedProjects : [state.projectId]);
+const draftSessions = new Map();
+const chatPermissions = new Map();
+let updatingAccess = false;
 const dialog = byId('dialog');
 const dialogBody = byId('dialog-body');
 const prompt = byId('prompt');
@@ -88,17 +92,97 @@ function draftKey() {
   return activeChat()?.id ?? activeProject().id;
 }
 
+function chatScope() {
+  const project = activeProject().id;
+  const chat = activeChat();
+  if (chat) return { project, chat: chat.id };
+  if (!draftSessions.has(project)) draftSessions.set(project, crypto.randomUUID());
+  return { project, chat: draftSessions.get(project) };
+}
+
+function scopeKey(scope) {
+  return scope.project + ':' + scope.chat;
+}
+
+function readChatAccess() {
+  const scope = chatScope();
+  window.localTools.chatAccess(scope).then((result) => {
+    if (!result.ok || updatingAccess) return;
+    chatPermissions.set(scopeKey(scope), result.value);
+    renderChatAccess();
+  }).catch(() => {});
+}
+
+function renderChatAccess() {
+  const scope = chatScope();
+  const enabled = chatPermissions.get(scopeKey(scope)) === true;
+  const access = byId('chat-access');
+  access.setAttribute('aria-pressed', String(enabled));
+  access.disabled = updatingAccess || (!enabled && pendingChatId === scope.chat);
+  byId('chat-access-label').textContent = enabled ? 'Полный локальный доступ' : 'С подтверждением';
+  byId('chat-access-panel').disabled = access.disabled;
+  byId('chat-access-panel').textContent = enabled ? 'Отозвать доступ' : 'Дать полный локальный доступ';
+  byId('chat-access-status').textContent = enabled
+    ? 'Команды и запись в доступных папках выполняются без отдельных подтверждений.'
+    : 'Команды и запись требуют подтверждения.';
+}
+
+async function changeChatAccess() {
+  const scope = chatScope();
+  const key = scopeKey(scope);
+  if (updatingAccess) return;
+  updatingAccess = true;
+  renderChatAccess();
+  try {
+    const result = await window.localTools.setChatAccess({ ...scope, enabled: !chatPermissions.get(key) });
+    if (result.ok) chatPermissions.set(key, result.value);
+    else notify(result.error);
+  } catch {
+    notify('Не удалось изменить доступ к чату.');
+  } finally {
+    updatingAccess = false;
+    renderChatAccess();
+  }
+}
+
+function rememberExpanded() {
+  state.expandedProjects = [...expandedProjects];
+}
+
+function toggleProject(project) {
+  if (expandedProjects.has(project.id)) {
+    expandedProjects.delete(project.id);
+  } else {
+    expandedProjects.add(project.id);
+  }
+  rememberExpanded();
+  if (expandedProjects.has(project.id) && project.id !== activeProject().id) {
+    changeSelection(project.id);
+  } else {
+    save();
+    render();
+  }
+  byId('project-' + project.id)?.focus();
+}
+
 function changeSelection(projectId, chatId = null, focus = false) {
   draftByChat.set(draftKey(), prompt.value);
   state.projectId = projectId;
   state.chatId = chatId;
-  if (chatId) openTabs.add(chatId);
+  expandedProjects.add(projectId);
+  rememberExpanded();
+  if (chatId) {
+    openTabs.add(chatId);
+    const index = state.chats.findIndex((chat) => chat.id === chatId);
+    if (index > 0) state.chats.unshift(...state.chats.splice(index, 1));
+  }
   save();
   render();
   prompt.value = draftByChat.get(draftKey()) ?? '';
-  byId('main').scrollTop = 0;
+  byId('conversation').scrollTop = byId('conversation').scrollHeight;
   if (focus) prompt.focus();
   refreshLocalStatus();
+  readChatAccess();
 }
 
 function row(title, marker, select, current = false) {
@@ -126,9 +210,26 @@ function render() {
   const project = activeProject();
   const chat = activeChat();
   const chats = state.chats.filter((item) => item.projectId === project.id);
-  byId('projects').replaceChildren(...state.projects.map((item) => (
-    row(item.name, projectMarker(item), () => changeSelection(item.id), item.id === project.id)
-  )));
+  byId('projects').replaceChildren(...state.projects.map((item) => {
+    const expanded = expandedProjects.has(item.id);
+    const group = create('div', 'project-group');
+    const header = row(item.name, projectMarker(item), () => toggleProject(item), item.id === project.id);
+    header.id = 'project-' + item.id;
+    header.classList.add('project-row');
+    header.setAttribute('aria-expanded', String(expanded));
+    header.setAttribute('aria-controls', 'chats-' + item.id);
+    header.prepend(create('span', 'project-chevron', expanded ? '⌄' : '›'));
+    header.firstChild.setAttribute('aria-hidden', 'true');
+    const children = create('div', 'project-chats');
+    children.id = 'chats-' + item.id;
+    children.hidden = !expanded;
+    const projectChats = state.chats.filter((entry) => entry.projectId === item.id);
+    const newChat = row('Новый чат', create('span', 'chat-dot', '+'), () => changeSelection(item.id, null, true));
+    newChat.classList.add('project-new-chat');
+    children.append(newChat, ...projectChats.map(chatRow));
+    group.append(header, children);
+    return group;
+  }));
   byId('project-rail').replaceChildren(...state.projects.map((item) => {
     const button = create('button', '', Array.from(item.name)[0].toLocaleUpperCase('ru'));
     button.title = item.name;
@@ -137,13 +238,17 @@ function render() {
     button.onclick = () => changeSelection(item.id);
     return button;
   }));
-  byId('recent').replaceChildren(...chats.map(chatRow));
-  if (!chats.length) byId('recent').append(create('p', 'empty-nav', 'Чаты проекта появятся здесь'));
+  byId('recent').replaceChildren(...state.chats.slice(0, 25).map((item) => {
+    const button = chatRow(item);
+    const owner = state.projects.find((entry) => entry.id === item.projectId);
+    if (owner) button.title = item.title + ' · ' + owner.name;
+    return button;
+  }));
+  if (!state.chats.length) byId('recent').append(create('p', 'empty-nav', 'Открытые чаты появятся здесь'));
 
   byId('breadcrumb').replaceChildren(
-    create('span', '', 'Проекты'),
-    create('span', '', '/'),
-    create('strong', '', project.name),
+    projectMarker(project), create('strong', '', project.name),
+    create('span', '', '/'), create('span', 'breadcrumb-session', chat?.title ?? 'Новая сессия'),
   );
   byId('project-label').textContent = project.name;
   byId('context-name').textContent = project.name;
@@ -158,7 +263,6 @@ function render() {
   document.querySelector('.workspace').classList.toggle('in-chat', Boolean(chat));
   if (chat) {
     conversation.replaceChildren(
-      create('h1', '', chat.title),
       ...chat.messages.map((message) => create('div', 'message ' + messageRole(message), messageText(message))),
     );
     if (pendingChatId === chat.id) {
@@ -174,7 +278,7 @@ function render() {
       conversation.append(error);
     }
   }
-  byId('composer').querySelector('.send').disabled = Boolean(pendingChatId);
+  byId('composer').querySelector('.send').hidden = Boolean(pendingChatId);
   const tabs = Array.from(openTabs, (id) => state.chats.find((item) => item.id === id)).filter(Boolean);
   byId('session-tabs').replaceChildren(...tabs.map((item) => {
     const tab = create('div', item.id === chat?.id ? 'session-tab selected' : 'session-tab');
@@ -191,7 +295,11 @@ function render() {
     tab.append(label, close);
     return tab;
   }));
+  if (!chat) {
+    byId('session-tabs').append(create('span', 'session-tab selected draft-tab', 'Новая сессия'));
+  }
   byId('stop-run').hidden = !pendingChatId;
+  renderChatAccess();
   renderConnection();
   renderLocalStatus();
 }
@@ -411,11 +519,12 @@ async function requestReply(chat, project) {
   pendingChatId = chat.id;
   chatErrors.delete(chat.id);
   render();
-  byId('main').scrollTop = byId('main').scrollHeight;
+  byId('conversation').scrollTop = byId('conversation').scrollHeight;
   try {
     const result = await window.chatgpt.reply({
       model: state.modelId,
       project: project.id,
+      chat: chat.id,
       messages: chat.messages.slice(-60).map((message) => ({ role: messageRole(message), content: messageText(message) })),
       instructions: project.instructions,
     });
@@ -432,7 +541,7 @@ async function requestReply(chat, project) {
   } finally {
     pendingChatId = null;
     refreshSettings();
-    if (activeChat()?.id === chat.id) byId('main').scrollTop = byId('main').scrollHeight;
+    if (activeChat()?.id === chat.id) byId('conversation').scrollTop = byId('conversation').scrollHeight;
   }
 }
 
@@ -458,7 +567,7 @@ function renderLocalStatus() {
   byId('choose-folder').disabled = checkingLocal || status.workspaceAvailable !== true;
   byId('file-tools-status').textContent = status.workspaceAvailable === false
     ? 'Изоляция проекта недоступна на этой системе.'
-    : status.path ? 'Файлы проекта доступны. Запись и команды требуют разрешения.'
+    : status.path ? 'Файлы проекта доступны. Режим записи и команд задаётся для текущего чата.'
       : 'Команды для рабочего стола, документов и загрузок доступны из чата. Для файлов проекта выбери папку.';
 
   byId('desktop-status').textContent = localStatus.desktopActive
@@ -567,6 +676,17 @@ byId('choose-folder').onclick = () => changeLocalStatus(window.localTools.choose
 byId('revoke-folder').onclick = () => changeLocalStatus(window.localTools.revokeWorkspace);
 byId('toggle-desktop').onclick = () => changeLocalStatus(localStatus.desktopActive
   ? window.localTools.disableDesktop : window.localTools.enableDesktop);
+function setSidebar(visible) {
+  document.querySelector('.shell').classList.toggle('sidebar-closed', !visible);
+  byId('show-sidebar').hidden = visible;
+}
+
+byId('hide-sidebar').onclick = () => { setSidebar(false); byId('show-sidebar').focus(); };
+byId('show-sidebar').onclick = () => { setSidebar(true); byId('hide-sidebar').focus(); };
+byId('tab-new').onclick = () => changeSelection(activeProject().id, null, true);
+byId('command-search').onclick = search;
+byId('chat-access').onclick = changeChatAccess;
+byId('chat-access-panel').onclick = changeChatAccess;
 byId('tools-button').onclick = () => openPanel('tools-panel');
 byId('stop-run').onclick = () => window.localTools.stop();
 byId('rail-settings').onclick = openSettings;
@@ -610,11 +730,12 @@ byId('composer').addEventListener('submit', (event) => {
     const title = message.replace(/\s+/g, ' ');
     const characters = Array.from(title);
     chat = {
-      id: crypto.randomUUID(),
+      id: chatScope().chat,
       projectId: activeProject().id,
       title: characters.length > 50 ? characters.slice(0, 50).join('') + '…' : title,
       messages: [],
     };
+    draftSessions.delete(chat.projectId);
     state.chatId = chat.id;
     openTabs.add(chat.id);
   } else {
@@ -626,7 +747,7 @@ byId('composer').addEventListener('submit', (event) => {
   prompt.value = '';
   save();
   render();
-  byId('main').scrollTop = byId('main').scrollHeight;
+  byId('conversation').scrollTop = byId('conversation').scrollHeight;
   prompt.focus();
   requestReply(chat, activeProject());
 });
@@ -653,3 +774,4 @@ render();
 setContext(!matchMedia('(max-width: 930px)').matches);
 loadConnection();
 refreshLocalStatus();
+readChatAccess();

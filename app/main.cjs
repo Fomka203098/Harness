@@ -1,10 +1,11 @@
-const { app, BrowserWindow, Menu, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain } = require('electron');
 const { existsSync } = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const chatgpt = require('./chatgpt.cjs');
 const local = require('./local-tools.cjs');
 let currentRun = null;
+const fullAccess = new Set();
 
 app.setName('Harness');
 
@@ -49,6 +50,40 @@ function verifyProject(project) {
     throw new chatgpt.ChatGPTError('Не удалось определить проект.');
   }
 }
+
+function chatScope(sender, project, chat) {
+  verifyProject(project);
+  if (typeof chat !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(chat)) {
+    throw new chatgpt.ChatGPTError('Не удалось определить чат.');
+  }
+  return sender.id + ':' + project + ':' + chat;
+}
+
+handleLocal('chat-access', ({ project, chat }, sender) => fullAccess.has(chatScope(sender, project, chat)));
+handleLocal('set-chat-access', async ({ project, chat, enabled }, sender) => {
+  const scope = chatScope(sender, project, chat);
+  if (enabled === false) {
+    if (fullAccess.delete(scope) && currentRun?.scope === scope) cancelRun();
+    return false;
+  }
+  if (enabled !== true || !local.workspaceAvailable()) return false;
+  if (fullAccess.has(scope)) return true;
+  if (currentRun?.scope === scope) {
+    throw new chatgpt.ChatGPTError('Заверши или останови текущую задачу, чтобы включить доступ.');
+  }
+  const answer = await dialog.showMessageBox(BrowserWindow.fromWebContents(sender), {
+    type: 'warning',
+    title: 'Полный локальный доступ для чата',
+    message: 'Разрешить этому чату выполнять локальные действия без отдельных подтверждений?',
+    detail: 'Агент сможет читать и изменять файлы в папке проекта, на рабочем столе, в «Документах» и «Загрузках». Вывод команд может передаваться ChatGPT. Команды выполняются без сети и прав администратора. Доступ к экрану и вводу управляется отдельно. Разрешение действует до закрытия окна Harness или отзыва.',
+    buttons: ['Разрешить для этого чата', 'Отмена'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+  });
+  if (answer.response === 0 && !sender.isDestroyed()) fullAccess.add(scope);
+  return fullAccess.has(scope);
+});
 
 function cancelRun() {
   currentRun?.controller.abort();
@@ -100,24 +135,25 @@ handleChatGPT('sign-out', chatgpt.signOut);
 handleChatGPT('models', chatgpt.models);
 handleChatGPT('manage-usage', chatgpt.manageUsage);
 handleChatGPT('reply', async (input, sender) => {
-  const { model, messages, instructions, project } = input ?? {};
+  const { model, messages, instructions, project, chat } = input ?? {};
   const valid = typeof model === 'string' && /^[a-zA-Z0-9._:-]{1,120}$/.test(model)
     && Array.isArray(messages) && messages.length >= 1 && messages.length <= 60
     && messages.every((entry) => entry && ['user', 'assistant'].includes(entry.role)
       && typeof entry.content === 'string' && entry.content.length <= 100_000)
     && messages.at(-1).role === 'user' && typeof instructions === 'string' && instructions.length <= 4000;
   if (!valid) throw new chatgpt.ChatGPTError('Не удалось подготовить сообщение для ChatGPT.');
-  verifyProject(project);
+  const scope = chatScope(sender, project, chat);
   if (currentRun) throw new chatgpt.ChatGPTError('Дождись завершения текущей задачи или останови её.');
   const controller = new AbortController();
-  const run = { controller, project };
+  const run = { controller, project, scope };
   currentRun = run;
   const window = BrowserWindow.fromWebContents(sender);
+  const autoApprove = () => fullAccess.has(scope);
   try {
     return await chatgpt.reply({
-      model, messages, instructions, signal: controller.signal,
+      model, messages, instructions, signal: controller.signal, automaticAccess: autoApprove(),
       tools: local.approvedTools(project),
-      runTool: local.toolRunner({ window, project, signal: controller.signal }),
+      runTool: local.toolRunner({ window, project, signal: controller.signal, autoApprove }),
       report: (name) => {
         if (!sender.isDestroyed()) sender.send('local:activity', name);
       },
@@ -149,6 +185,7 @@ function openWindow() {
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.once('closed', () => {
     cancelRun();
+    fullAccess.clear();
     local.closeDesktop();
   });
   window.once('ready-to-show', () => window.show());

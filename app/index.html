@@ -17,18 +17,20 @@
       <button id="rail-settings" class="rail-bottom" type="button" aria-label="Настройки" title="Настройки">⚙</button>
     </nav>
     <aside class="sidebar" aria-label="Навигация">
-      <div class="brand"><strong>Harness</strong></div>
+      <div class="brand"><strong>Harness</strong><button id="hide-sidebar" type="button" class="icon-button" aria-label="Свернуть навигацию" title="Свернуть навигацию">◧</button></div>
       <button id="new-chat" class="new-chat"><span aria-hidden="true">＋</span> Новый чат <kbd>Ctrl N</kbd></button>
       <button id="find-chat" class="nav-button"><span class="icon" aria-hidden="true">⌕</span> Поиск <kbd>Ctrl K</kbd></button>
 
-      <section class="nav-section">
-        <div class="section-label"><h2>Проекты</h2><button id="new-project" class="icon-button" aria-label="Создать проект" title="Создать проект">＋</button></div>
-        <div id="projects" class="nav-list"></div>
-      </section>
-      <section class="nav-section recent-section">
-        <div class="section-label"><h2>Недавние чаты</h2></div>
-        <div id="recent" class="nav-list"></div>
-      </section>
+      <div class="sidebar-scroll">
+        <section class="nav-section">
+          <div class="section-label"><h2>Проекты</h2><button id="new-project" class="icon-button" aria-label="Создать проект" title="Создать проект">＋</button></div>
+          <div id="projects" class="nav-list"></div>
+        </section>
+        <section class="nav-section recent-section">
+          <div class="section-label"><h2>Недавние чаты</h2></div>
+          <div id="recent" class="nav-list"></div>
+        </section>
+      </div>
       <button id="connect-chatgpt" class="connect-button" type="button" data-oai-siwc-button>Continue with ChatGPT</button>
       <button id="settings" class="account">
         <span class="account-icon" aria-hidden="true">H</span>
@@ -38,12 +40,16 @@
     </aside>
 
     <header class="topbar">
-      <div id="breadcrumb" class="breadcrumb"></div>
+      <button id="show-sidebar" type="button" class="icon-button" aria-label="Развернуть навигацию" title="Развернуть навигацию" hidden>◧</button>
       <nav id="session-tabs" class="session-tabs" aria-label="Открытые чаты"></nav>
-      <button id="toggle-context" class="outline-button" aria-controls="context" aria-expanded="true"><span aria-hidden="true">◫</span> Панель</button>
+      <button id="tab-new" type="button" class="icon-button" aria-label="Новая вкладка" title="Новая вкладка (Ctrl N)">＋</button>
+      <div class="topbar-spacer"></div>
+      <button id="command-search" type="button" class="icon-button" aria-label="Поиск чатов" title="Поиск чатов (Ctrl K)">⌕</button>
+      <button id="toggle-context" class="icon-button" aria-controls="context" aria-expanded="true" aria-label="Боковая панель" title="Боковая панель">◫</button>
     </header>
 
     <main id="main" class="main">
+      <div class="session-heading"><div id="breadcrumb" class="breadcrumb"></div><button id="tools-button" class="composer-mode" type="button">⌘ <span>Разрешения</span></button></div>
       <div class="workspace">
         <section id="welcome" class="welcome">
           <div id="project-label" class="eyebrow"></div>
@@ -53,11 +59,10 @@
 
         <form id="composer" class="composer">
           <label class="sr-only" for="prompt">Сообщение</label>
-          <textarea id="prompt" rows="2" placeholder="Напиши, что нужно сделать…" maxlength="16000"></textarea>
+          <textarea id="prompt" rows="2" placeholder="Сообщение агенту…" maxlength="16000"></textarea>
           <div class="composer-bar">
             <button type="button" id="composer-model" class="composer-mode"><span aria-hidden="true">✦</span> <span id="model-name">Подключить ChatGPT</span></button>
-            <button type="button" id="tools-button" class="composer-mode">⌘ <span>Разрешения</span></button>
-            <span class="composer-hint">Shift + Enter</span>
+            <button type="button" id="chat-access" class="composer-mode" aria-pressed="false" title="Настроить доступ для этого чата"><span aria-hidden="true">◈</span> <span id="chat-access-label">С подтверждением</span><span aria-hidden="true">⌄</span></button>
             <button type="button" id="stop-run" class="outline-button" hidden>Остановить</button>
             <button type="submit" class="send" aria-label="Отправить сообщение" title="Отправить сообщение">↑</button>
           </div>
@@ -102,6 +107,11 @@
       <div id="tools-panel" hidden>
         <section class="context-project tool-status">
           <div><strong>Файлы и терминал</strong><small id="file-tools-status">Доступ появится после выбора папки.</small></div>
+        </section>
+        <section class="context-section">
+          <h3>Локальный доступ этого чата</h3>
+          <p id="chat-access-status">Команды и запись с подтверждением.</p>
+          <button type="button" id="chat-access-panel" class="outline-button desktop-button">Изменить доступ</button>
         </section>
         <section class="context-section">
           <h3>Экран, мышь и клавиатура</h3>
