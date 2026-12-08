@@ -52,7 +52,7 @@ let fileRequest = 0;
 const fileLocations = new Map();
 const actionLabels = {
   list: 'Список файлов', read: 'Чтение файла', write: 'Запрос на запись файла',
-  terminal: 'Запрос на запуск команды', screen: 'Запрос снимка экрана',
+  terminal: 'Запрос на запуск команды', host_terminal: 'Запрос команды на компьютере', screen: 'Запрос снимка экрана',
   click: 'Запрос клика', type_text: 'Запрос ввода текста',
 };
 
@@ -459,7 +459,7 @@ function renderLocalStatus() {
   byId('file-tools-status').textContent = status.workspaceAvailable === false
     ? 'Изоляция проекта недоступна на этой системе.'
     : status.path ? 'Файлы проекта доступны. Запись и команды требуют разрешения.'
-      : 'Выбери папку во вкладке «Проект».';
+      : 'Команды для рабочего стола, документов и загрузок доступны из чата. Для файлов проекта выбери папку.';
 
   byId('desktop-status').textContent = localStatus.desktopActive
     ? 'Wayland: доступ включён. Снимки, клики и ввод требуют разрешения.'

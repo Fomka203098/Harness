@@ -14,34 +14,38 @@ function inside(root, file) {
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
+async function directoryGrant(directory) {
+  const root = await realpath(directory);
+  const home = app.getPath('home');
+  const profile = await realpath(app.getPath('userData'));
+  const protectedRoots = [profile, app.getPath('appData'), ...['.ssh', '.gnupg', '.codex', '.local/share/keyrings'].map((name) => path.join(home, name))];
+  if (inside(root, home) || protectedRoots.some((entry) => inside(entry, root) || inside(root, entry))
+    || ['/dev', '/proc', '/sys', '/run', '/etc', '/usr', '/boot'].some((entry) => inside(entry, root))) {
+    throw new Error('Системные каталоги и хранилища аккаунтов недоступны.');
+  }
+  const info = await stat(root);
+  if (!info.isDirectory()) throw new Error('Путь должен указывать на папку.');
+  return { root, device: info.dev, inode: info.ino };
+}
+
 async function chooseWorkspace(window, project) {
   const selected = await dialog.showOpenDialog(window, {
     title: 'Выбери рабочую папку проекта',
     properties: ['openDirectory'],
   });
   if (selected.canceled) return workspace(project);
-  const root = await realpath(selected.filePaths[0]);
-  const home = app.getPath('home');
-  const profile = await realpath(app.getPath('userData'));
-  const protectedRoots = [profile, app.getPath('appData'), ...['.ssh', '.gnupg', '.codex', '.local/share/keyrings'].map((name) => path.join(home, name))];
-  if (inside(root, home) || protectedRoots.some((directory) => inside(directory, root) || inside(root, directory))
-    || ['/dev', '/proc', '/sys', '/run', '/etc', '/usr', '/boot'].some((directory) => inside(directory, root))) {
-    throw new Error('Выбери отдельную папку проекта. Системные каталоги и хранилища аккаунтов недоступны.');
-  }
+  const grant = await directoryGrant(selected.filePaths[0]);
   const permissions = await dialog.showMessageBox(window, {
     type: 'question',
     title: 'Доступ к рабочей папке',
     message: 'Разрешить агенту работать в этой папке?',
-    detail: root + '\n\nТекст файлов, которые агент прочитает в ходе задачи, может быть отправлен ChatGPT. Запись и запуск команд запрашиваются отдельно.',
+    detail: grant.root + '\n\nТекст файлов, которые агент прочитает в ходе задачи, может быть отправлен ChatGPT. Запись и запуск команд запрашиваются отдельно.',
     buttons: ['Разрешить до закрытия Harness', 'Отмена'],
     defaultId: 1,
     cancelId: 1,
     noLink: true,
   });
-  if (permissions.response === 0) {
-    const info = await stat(root);
-    workspaces.set(project, { root, device: info.dev, inode: info.ino });
-  }
+  if (permissions.response === 0) workspaces.set(project, grant);
   return workspace(project);
 }
 
@@ -224,6 +228,13 @@ const files = [
   tool('write', 'Replace or create a UTF-8 file in the approved workspace. Requires explicit approval.', fields('path', 'text')),
   tool('terminal', 'Run a shell command in the approved workspace with read-only files, isolated temporary storage and no network. Requires explicit approval.', fields('command')),
 ];
+const systemFolders = ['desktop', 'documents', 'downloads'];
+const hostTerminal = tool('host_terminal',
+  'Execute one real shell command on the user’s Linux PC in the named folder. Use desktop for Рабочий стол/Desktop even without a project folder. Use relative paths from the selected folder, and writable=true when creating or changing files. Each command requires one native approval. Prefer creating new files without overwriting existing ones.', {
+    folder: { type: 'string', enum: ['project', ...systemFolders] },
+    command: { type: 'string' },
+    writable: { type: 'boolean' },
+  });
 const screen = [
   tool('screen', 'Request a current screenshot of the user-shared desktop. Requires approval to send the image to ChatGPT.'),
   tool('click', 'Click one position in the latest approved screenshot, in its pixel coordinates. Requires a separate approval.', {
@@ -234,7 +245,10 @@ const screen = [
 
 function approvedTools(project) {
   const tools = [];
-  if (workspaceAvailable() && workspace(project)) tools.push(...files);
+  if (workspaceAvailable()) {
+    tools.push(hostTerminal);
+    if (workspace(project)) tools.push(...files);
+  }
   if (desktopReady) tools.push(...screen);
   return tools;
 }
@@ -257,19 +271,45 @@ function safeLabel(label) {
   return typeof label === 'string' ? label.replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g, ' ').slice(0, 180) : '';
 }
 
+async function runApprovedCommand({ window, signal, project, grant, folder, command, writable = false }) {
+  if (typeof command !== 'string' || !command.trim() || command.length > 2000 || command.includes('\0')) {
+    return 'Invalid shell command.';
+  }
+  const projectFolder = folder === 'project';
+  if (!projectFolder && !systemFolders.includes(folder)) return 'Unknown system folder.';
+  let target = grant;
+  if (!projectFolder) {
+    try {
+      target = await directoryGrant(app.getPath(folder));
+    } catch {
+      return 'The requested system folder is missing or unavailable.';
+    }
+  }
+  if (!target || (projectFolder && target !== workspaces.get(project))) return 'Project access was revoked or not granted.';
+
+  const displayedCommand = command.replace(/[\p{Cf}\x00-\x08\x0b-\x1f\x7f]/gu,
+    (character) => '\\u{' + character.codePointAt(0).toString(16) + '}');
+  const access = writable ? 'Команда сможет менять файлы в этой папке.' : 'Папка доступна только для чтения.';
+  const detail = target.root + '\n' + access + ' Сеть отключена. Результат команды получит ChatGPT.\n\n' + displayedCommand;
+  if (!await confirm(window, signal, 'Запустить команду на компьютере?', detail)) return 'The user denied this command.';
+  if (projectFolder && target !== workspaces.get(project)) return 'Project access was revoked.';
+  return sandbox(target, ['/bin/sh', '-c', command], { write: writable, signal });
+}
+
 function toolRunner({ window, project, signal }) {
   const grant = workspaces.get(project);
   let frame = null;
   return async (name, args) => {
     if (signal.aborted) throw signal.reason;
+    if (name === 'host_terminal') {
+      if (!workspaceAvailable() || typeof args.writable !== 'boolean') return 'The local terminal is unavailable.';
+      return runApprovedCommand({ window, project, signal, grant,
+        folder: args.folder, command: args.command, writable: args.writable });
+    }
     if (files.some((item) => item.name === name)) {
       if (!grant || grant !== workspaces.get(project)) return 'Project access was revoked.';
       if (name === 'terminal') {
-        if (typeof args.command !== 'string' || !args.command.trim() || args.command.length > 4000) return 'Invalid shell command.';
-        const detail = grant.root + '\n\n' + args.command;
-        if (!await confirm(window, signal, 'Запустить изолированную команду?', detail)) return 'The user denied this command.';
-        if (grant !== workspaces.get(project)) return 'Project access was revoked.';
-        return sandbox(grant, ['/bin/sh', '-c', args.command], { signal });
+        return runApprovedCommand({ window, project, signal, grant, folder: 'project', command: args.command });
       }
       if (!validRelative(args.path)) return 'Use a relative path inside the project directory.';
       const write = name === 'write';
