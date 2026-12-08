@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'">
+  <title>Контур</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="renderer.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Навигация">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"></span><strong>Контур</strong></div>
+      <button id="new-chat" class="new-chat"><span aria-hidden="true">＋</span> Новый чат <kbd>Ctrl N</kbd></button>
+      <button id="find-chat" class="nav-button"><span class="icon" aria-hidden="true">⌕</span> Поиск <kbd>Ctrl K</kbd></button>
+
+      <section class="nav-section">
+        <div class="section-label"><h2>Проекты</h2><button id="new-project" class="icon-button" aria-label="Создать проект" title="Создать проект">＋</button></div>
+        <div id="projects" class="nav-list"></div>
+      </section>
+      <section class="nav-section recent-section">
+        <div class="section-label"><h2>Недавние чаты</h2></div>
+        <div id="recent" class="nav-list"></div>
+      </section>
+      <button id="settings" class="account">
+        <span class="account-icon" aria-hidden="true">К</span>
+        <span><strong>Локальный профиль</strong><small>Настройки приложения</small></span>
+        <span class="account-end" aria-hidden="true">›</span>
+      </button>
+    </aside>
+
+    <header class="topbar">
+      <div id="breadcrumb" class="breadcrumb"></div>
+      <button id="toggle-context" class="outline-button" aria-controls="context" aria-expanded="true"><span aria-hidden="true">◫</span> Контекст</button>
+    </header>
+
+    <main id="main" class="main">
+      <div class="workspace">
+        <section id="welcome" class="welcome">
+          <div class="project-emblem" aria-hidden="true"><span></span><i></i><b></b></div>
+          <div id="project-label" class="eyebrow"></div>
+          <h1 id="welcome-title">С чего начнём?</h1>
+          <p>Начни чат или выбери проект на боковой панели.</p>
+        </section>
+        <div id="conversation" class="conversation" aria-live="polite" hidden></div>
+
+        <form id="composer" class="composer">
+          <label class="sr-only" for="prompt">Сообщение</label>
+          <textarea id="prompt" rows="2" placeholder="Напиши, что нужно сделать…" maxlength="16000"></textarea>
+          <div class="composer-bar">
+            <span class="composer-mode"><span aria-hidden="true">✦</span> Агент</span>
+            <span class="composer-hint">Shift + Enter для новой строки</span>
+            <button type="submit" class="send" aria-label="Отправить сообщение" title="Отправить сообщение">↑</button>
+          </div>
+        </form>
+
+        <section id="suggestions" class="suggestions" aria-label="Примеры задач">
+          <button data-prompt="Помоги составить план первой версии для этого проекта."><span class="suggestion-icon mint" aria-hidden="true">✓</span><strong>Разложить задачу</strong><small>Составить план работы</small></button>
+          <button data-prompt="Давай разберёмся в вопросе. Для начала уточни, что я хочу выяснить."><span class="suggestion-icon lavender" aria-hidden="true">⌕</span><strong>Изучить тему</strong><small>Разобраться в вопросе</small></button>
+          <button data-prompt="Помоги улучшить текст. Я пришлю черновик следующим сообщением."><span class="suggestion-icon peach" aria-hidden="true">≋</span><strong>Подготовить текст</strong><small>Поработать над черновиком</small></button>
+        </section>
+      </div>
+    </main>
+
+    <aside id="context" class="context" aria-label="Контекст проекта">
+      <div class="context-heading"><h2>Контекст проекта</h2><button id="close-context" class="icon-button" aria-label="Скрыть контекст" title="Скрыть контекст">×</button></div>
+      <div class="context-project"><span id="context-icon" class="project-dot"></span><div><strong id="context-name"></strong><small id="context-count"></small></div></div>
+      <div class="context-section">
+        <h3>Инструкции</h3>
+        <p id="context-instructions"></p>
+        <button id="edit-instructions" class="text-button">Редактировать <span aria-hidden="true">↗</span></button>
+      </div>
+      <div class="context-section">
+        <h3>Память</h3>
+        <div class="memory-card"><span aria-hidden="true">◎</span><div><strong>По мере необходимости</strong><small>Поиск по чатам проекта запланирован.</small></div></div>
+      </div>
+      <div class="context-footer"><span></span> Макет · данные на устройстве</div>
+    </aside>
+  </div>
+
+  <dialog id="dialog">
+    <form id="dialog-form">
+      <div class="dialog-heading"><h2 id="dialog-title"></h2><button type="button" class="icon-button" id="close-dialog" aria-label="Закрыть">×</button></div>
+      <div id="dialog-body"></div>
+      <div id="dialog-actions" class="dialog-actions"><button type="submit" class="primary-button">Сохранить</button></div>
+    </form>
+  </dialog>
+  <div id="notice" class="notice" role="status" hidden></div>
+</body>
+</html>

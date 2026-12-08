@@ -1,0 +1,14 @@
+{
+  "name": "kontur-desktop",
+  "productName": "Контур",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Локальное настольное приложение для проектов и чатов с ИИ",
+  "main": "app/main.cjs",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.6.1"
+  }
+}
