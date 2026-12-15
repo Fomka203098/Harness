@@ -117,3 +117,64 @@ test('key replacement must validate before saving and never returns plaintext', 
   await api2.change('openai', null)
   assert.equal(lib.all('SELECT * FROM secrets').length, 0)
 })
+
+test('OpenCode Console validates credentials and keeps Go routing separate from paid models', async (t) => {
+  const original = global.fetch
+  t.after(() => {
+    global.fetch = original
+  })
+  const lib = new Library(':memory:')
+  const p = new Providers(lib, {})
+  const urls = []
+  const key = 'oc_sk_fixture_for_tests'
+  const chat = { type: 'chat', modalities: { output: ['text'] } }
+  global.fetch = async (url, options) => {
+    urls.push(url)
+    assert.equal(options.redirect, 'error')
+    assert.match(options.headers['User-Agent'], /^Harness\//)
+    if (options.headers.Authorization !== 'Bearer ' + key) return Response.json({}, { status: 401 })
+    if (url.endsWith('/models'))
+      return Response.json({
+        'opencode-go': {
+          models: {
+            a: { ...chat, id: 'glm-test' },
+            b: { ...chat, id: 'demo-free' },
+            e: { ...chat, id: 'embed', type: 'embedding' },
+          },
+        },
+        opencode: {
+          models: {
+            a: { ...chat, id: 'glm-test' },
+            b: { ...chat, id: 'ignored', modalities: { output: ['image'] } },
+          },
+        },
+      })
+    const body = JSON.parse(options.body)
+    assert.equal(body.model, 'glm-test')
+    assert.equal(options.headers['x-opencode-session'], url.includes('/go/') ? 'chat-id' : 'chat-id-helper')
+    return Response.json({ choices: [{ message: { content: 'ok' } }] })
+  }
+  await assert.rejects(p.change('openrouter', key), /OpenCode/)
+  assert.equal(urls.length, 0)
+  await p.change('ocapi', key)
+  assert.deepEqual(p.info().models.ocapi, ['go/glm-test', 'console/glm-test'])
+  await assert.rejects(p.change('ocapi', 'oc_sk_invalid_fixture'), /отклонил/)
+  assert.equal(JSON.stringify(p.info()).includes(key), false)
+  const messages = [{ role: 'user', content: 'Test' }]
+  for (const [route, brief] of [
+    ['ocapi:go/glm-test', false],
+    ['ocapi:go/glm-test', false],
+    ['ocapi:console/glm-test', true],
+  ]) {
+    assert.equal(await p.answer(route, messages, undefined, brief, 'chat-id'), 'ok')
+  }
+  assert.deepEqual(urls, [
+    'https://opencode.ai/console/api/v1/models',
+    'https://opencode.ai/console/api/v1/models',
+    'https://opencode.ai/inference/go/openai/v1/chat/completions',
+    'https://opencode.ai/inference/go/openai/v1/chat/completions',
+    'https://opencode.ai/inference/openai/v1/chat/completions',
+  ])
+  await p.change('ocapi', null)
+  assert.throws(() => p.resolve('ocapi:go/glm-test'))
+})

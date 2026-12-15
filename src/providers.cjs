@@ -5,10 +5,37 @@ const { execFile, spawn } = require('node:child_process')
 const execute = require('node:util').promisify(execFile)
 
 const endpoints = {
+  ocapi: 'https://opencode.ai',
   openai: 'https://api.openai.com/v1',
   openrouter: 'https://openrouter.ai/api/v1',
 }
-const names = { openai: 'OpenAI API', openrouter: 'OpenRouter', opencode: 'OpenCode', codex: 'ChatGPT' }
+const names = {
+  ocapi: 'OpenCode API',
+  openai: 'OpenAI API',
+  openrouter: 'OpenRouter',
+  opencode: 'OpenCode Desktop',
+  codex: 'ChatGPT',
+}
+
+function openCodeCatalog(data) {
+  const models = []
+  for (const [provider, prefix] of [
+    ['opencode-go', 'go'],
+    ['opencode', 'console'],
+  ]) {
+    for (const m of Object.values(data?.[provider]?.models ?? {})) {
+      if (!valid(m?.id) || m.type !== 'chat' || !m.modalities?.output?.includes('text')) continue
+      // Free models require the OpenCode client. Do not send direct requests to them.
+      if (m.id.endsWith('-free') || m.id === 'big-pickle') continue
+      models.push(prefix + '/' + m.id)
+    }
+  }
+  if (!models.length)
+    throw Error(
+      'OpenCode принял ключ, но нет доступных чат-моделей API. Проверьте подписку Go или баланс Console. Бесплатные модели доступны через OpenCode Desktop.'
+    )
+  return models
+}
 const valid = (id) => typeof id === 'string' && /^[a-zA-Z0-9._:/@+-]{1,200}$/.test(id)
 function binary(name, ...paths) {
   return [
@@ -84,20 +111,37 @@ function openLogin() {
   })
 }
 
-async function request(provider, key, resource, body, signal) {
+async function request(provider, key, resource, body, signal, session) {
   if (!Object.hasOwn(endpoints, provider)) throw Error('Неизвестный сервис.')
   const limit = AbortSignal.timeout(body ? 150000 : 25000)
   let response
   try {
     response = await fetch(endpoints[provider] + resource, {
       method: body ? 'POST' : 'GET',
-      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      headers: {
+        Authorization: 'Bearer ' + key,
+        'Content-Type': 'application/json',
+        ...(provider === 'ocapi' && { 'User-Agent': 'Harness/' + require('../package.json').version }),
+        ...(provider === 'ocapi' && session && { 'x-opencode-session': session }),
+      },
       redirect: 'error',
       signal: signal ? AbortSignal.any([signal, limit]) : limit,
       body: body && JSON.stringify(body),
     })
   } catch {
     throw Error('Нет ответа от ' + names[provider] + '. Проверьте соединение.')
+  }
+  if (provider === 'ocapi' && !response.ok) {
+    throw Error(
+      {
+        401: 'OpenCode отклонил ключ. Проверьте его или создайте новый в Console.',
+        403: body
+          ? 'OpenCode не разрешил запрос. Проверьте права ключа и настройки доступа к модели.'
+          : 'Ключу OpenCode нужно разрешение Models → Read.',
+        402: 'Проверьте подписку Go или баланс OpenCode Console.',
+        429: 'Достигнут лимит OpenCode. Повторите запрос позже или выберите другую модель.',
+      }[response.status] || 'Ошибка OpenCode (' + response.status + '). Проверьте выбранную модель.'
+    )
   }
   if (!response.ok)
     throw Error(
@@ -120,7 +164,7 @@ class Providers {
     this.library = library
     this.storage = storage
     this.keys = new Map()
-    this.models = { opencode: [], openai: [], openrouter: [] }
+    this.models = { ocapi: [], opencode: [], openai: [], openrouter: [] }
     this.warnings = {}
     this.accounts = []
     this.secure = false
@@ -159,10 +203,15 @@ class Providers {
         .filter((id) => valid(id) && (this.accounts.includes(id.split('/')[0]) || id.startsWith('opencode/')))
       delete this.warnings.opencode
     } catch {
-      this.warnings.opencode = 'Не удалось получить модели OpenCode.'
+      this.accounts = []
+      this.models.opencode = []
+      this.warnings.opencode = oc
+        ? 'Не удалось получить модели OpenCode Desktop.'
+        : 'OpenCode Desktop не установлен.'
     }
   }
   async catalog(id, key) {
+    if (id === 'ocapi') return openCodeCatalog(await request(id, key, '/console/api/v1/models'))
     if (id === 'openrouter') await request(id, key, '/key')
     const result = await request(id, key, '/models')
     const models = result.data
@@ -187,6 +236,7 @@ class Providers {
           this.models[id] = await this.catalog(id, key)
           delete this.warnings[id]
         } catch (e) {
+          this.models[id] = []
           this.warnings[id] = e.message
         }
       }),
@@ -201,6 +251,9 @@ class Providers {
     } else {
       const key = raw.trim()
       if (!/^[!-~]{12,1024}$/.test(key)) throw Error('Проверьте ключ.')
+      if (id !== 'ocapi' && key.startsWith('oc_sk_')) throw Error('Вставьте этот ключ в поле OpenCode API.')
+      if (id === 'ocapi' && !key.startsWith('oc_sk_'))
+        throw Error('Нужен ключ OpenCode Console с префиксом oc_sk_.')
       const models = await this.catalog(id, key)
       if (this.secure)
         this.library.run(
@@ -222,7 +275,7 @@ class Providers {
       throw Error('Подключите сервис или выберите другую модель.')
     return { id, model, label: names[id] + ' · ' + model }
   }
-  async answer(route, messages, signal, brief = false) {
+  async answer(route, messages, signal, brief = false, chatId) {
     const { id, model } = this.resolve(route)
     let text
     if (id === 'opencode') {
@@ -260,6 +313,23 @@ class Providers {
         .filter((e) => e.type === 'text')
         .map((e) => e.part.text)
         .join('')
+    } else if (id === 'ocapi') {
+      const go = model.startsWith('go/')
+      if (!chatId) throw Error('Выберите чат для OpenCode.')
+      const data = await request(
+        id,
+        this.keys.get(id),
+        go ? '/inference/go/openai/v1/chat/completions' : '/inference/openai/v1/chat/completions',
+        {
+          model: model.slice(model.indexOf('/') + 1),
+          messages,
+          max_tokens: brief ? 768 : 4096,
+          stream: false,
+        },
+        signal,
+        brief ? chatId + '-helper' : chatId
+      )
+      text = data.choices?.[0]?.message?.content
     } else {
       const data = await request(
         id,

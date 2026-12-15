@@ -67,7 +67,7 @@ async function run(id, text) {
     local && chat.helper
       ? {
           ...providers.resolve(chat.helper),
-          ask: (q) => providers.answer(chat.helper, [{ role: 'user', content: q }], signal, true),
+          ask: (q) => providers.answer(chat.helper, [{ role: 'user', content: q }], signal, true, id),
         }
       : null
   library.append(id, 'user', text)
@@ -88,7 +88,7 @@ async function run(id, text) {
           full: grants.has(id),
           search: chat.memory ? (q) => library.search(id, q) : null,
         })
-      : await providers.answer(chat.route, messages, signal)
+      : await providers.answer(chat.route, messages, signal, false, id)
     signal.throwIfAborted()
     library.append(id, 'assistant', result, label)
   } catch (e) {

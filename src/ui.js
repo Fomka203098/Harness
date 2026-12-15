@@ -37,7 +37,24 @@ for (const [x, g] of [...glyphs, glyphs[5]].entries())
     })
   )
 $('#mark').innerHTML = '<svg viewBox="0 0 41 7" shape-rendering="crispEdges">' + pixels + '</svg>'
-const names = { openai: 'OpenAI API', openrouter: 'OpenRouter', opencode: 'OpenCode', codex: 'ChatGPT' }
+const names = {
+  ocapi: 'OpenCode API',
+  openai: 'OpenAI API',
+  openrouter: 'OpenRouter',
+  opencode: 'OpenCode Desktop',
+  codex: 'ChatGPT',
+}
+function providerLabel(provider, model) {
+  if (provider === 'ocapi')
+    return model.startsWith('go/') ? 'OpenCode Go · API' : 'OpenCode Console · оплата с баланса'
+  if (provider === 'opencode' && model.startsWith('opencode-go/')) return 'OpenCode Go · Desktop'
+  return names[provider]
+}
+function displayModel(provider, model) {
+  if (provider === 'ocapi' || (provider === 'opencode' && model.startsWith('opencode-go/')))
+    return model.slice(model.indexOf('/') + 1)
+  return model
+}
 let sending = false
 let state,
   current = null,
@@ -57,7 +74,7 @@ function modelName(value) {
     source = value.slice(0, pos),
     name = value.slice(pos + 1)
   if (source === 'codex') return state.account.models.find((m) => m.id === name)?.name || name || 'ChatGPT'
-  return names[source] + ' · ' + name
+  return providerLabel(source, name) + ' · ' + displayModel(source, name)
 }
 function notice(text) {
   clearTimeout(timeout)
@@ -301,6 +318,10 @@ async function ensureChat() {
 function settings() {
   const a = state.account,
     p = state.providers
+  const go = p.accounts.includes('opencode-go')
+  const accounts = p.accounts.map((x) =>
+    x === 'opencode-go' ? 'OpenCode Go' : x === 'openai' ? 'OpenAI' : x
+  )
   const row = (i, name, hint, act, text) =>
     '<div class="line">' +
     icon(i) +
@@ -321,33 +342,51 @@ function settings() {
       '<hr>' +
       row(
         'blocks',
-        'OpenCode',
-        p.warnings.opencode || p.accounts.join(' · ') || 'Используйте вход OpenCode',
-        'openCode',
-        'Подключить'
+        'OpenCode Desktop',
+        p.warnings.opencode ||
+          (accounts.length ? 'Подключено · ' + accounts.join(', ') : 'Нет сохранённых подключений'),
+        'refresh',
+        'Обновить'
       ) +
       '<div class="line">' +
-      label('Доступно моделей · ' + p.models.opencode.length) +
-      button('refresh', 'refresh-cw', 'Обновить') +
+      (p.models.opencode.length
+        ? button('ocModels', 'boxes', go ? 'Выбрать модель Go' : 'Выбрать модель')
+        : '') +
+      (p.installed
+        ? button('openCode', 'plus', accounts.length ? 'Добавить вход' : 'Войти через терминал')
+        : '') +
       '</div>' +
-      '<p>Завершите вход в окне OpenCode и обновите список. Ключи остаются в OpenCode.</p><hr>' +
-      ['openai', 'openrouter']
+      '<p>' +
+      (go
+        ? 'Вход Go уже доступен. Вводить тот же ключ ниже не нужно.'
+        : 'Для прямого подключения вставьте ключ OpenCode Console ниже.') +
+      '</p><hr>' +
+      ['ocapi', 'openai', 'openrouter']
         .map(
           (id) =>
-            '<div class="line"><strong>' +
-            names[id] +
-            '</strong>' +
+            '<div class="line">' +
+            label(
+              names[id],
+              p.connected.includes(id) && !p.warnings[id] ? 'Подключено · моделей ' + p.models[id].length : ''
+            ) +
+            (id === 'ocapi' && p.models[id].length ? button('apiModels', 'boxes', 'Модели') : '') +
             (p.connected.includes(id) ? button('forget', 'trash-2', 'Отключить', id) : '') +
             '</div>' +
             '<div class="line"><input id="' +
             id +
             '" type="password" autocomplete="off" placeholder="' +
-            (p.connected.includes(id) ? 'Новый ключ' : 'API-ключ') +
+            (p.connected.includes(id)
+              ? 'Новый ключ'
+              : id === 'ocapi'
+                ? 'Ключ Go или Console · oc_sk_…'
+                : 'API-ключ') +
             '" aria-label="' +
             names[id] +
             '"><button class="primary" data-act="key" data-id="' +
             id +
-            '">Сохранить</button></div>' +
+            '">Сохранить</button></div><div class="notice" id="status-' +
+            id +
+            '" hidden></div>' +
             (p.warnings[id] ? '<p>' + esc(p.warnings[id]) + '</p>' : '')
         )
         .join('') +
@@ -358,7 +397,7 @@ function settings() {
       ' Расходы зависят от выбранного сервиса.</p>'
   )
 }
-function picker(helper) {
+function picker(helper, filter = '') {
   let items = []
   if (helper) items.push({ id: '', name: 'Без помощника', note: 'ChatGPT отвечает самостоятельно' })
   else
@@ -367,7 +406,12 @@ function picker(helper) {
       ...state.account.models.map((m) => ({ id: 'codex:' + m.id, name: m.name, note: 'ChatGPT' }))
     )
   for (const [provider, models] of Object.entries(state.providers.models)) {
-    for (const model of models) items.push({ id: provider + ':' + model, name: model, note: names[provider] })
+    for (const model of models)
+      items.push({
+        id: provider + ':' + model,
+        name: displayModel(provider, model),
+        note: providerLabel(provider, model),
+      })
   }
   popup(
     helper ? 'Помощник ChatGPT' : 'Выбор модели',
@@ -385,7 +429,11 @@ function picker(helper) {
       selected = helper ? chat()?.helper || '' : route()
     $('.choices').innerHTML =
       items
-        .filter((m) => (m.name + ' ' + m.note).toLowerCase().includes(q))
+        .filter((m) =>
+          (m.name + ' ' + m.note + ' ' + m.id + ' ' + (m.id.startsWith('ocapi:') ? 'OpenCode API' : ''))
+            .toLowerCase()
+            .includes(q)
+        )
         .map((m) =>
           button(helper ? 'setHelper' : 'setModel', m.id === selected ? 'check' : 'box', m.name, m.id, m.note)
         )
@@ -393,6 +441,8 @@ function picker(helper) {
     icons()
   }
   $('#filter').oninput = update
+  $('#filter').value = filter
+  $('#filter').select()
   update()
 }
 function projectChoices(act) {
@@ -430,6 +480,15 @@ async function act(type, id, el) {
     case 'settings':
       settings()
       return
+    case 'ocModels':
+      picker(
+        false,
+        state.providers.accounts.includes('opencode-go') ? 'OpenCode Go · Desktop' : 'OpenCode Desktop'
+      )
+      return
+    case 'apiModels':
+      picker(false, 'OpenCode API')
+      return
     case 'search':
       search()
       return
@@ -444,6 +503,10 @@ async function act(type, id, el) {
     case 'key':
     case 'forget':
       el.disabled = true
+      const status = $('#status-' + id)
+      status.hidden = true
+      const previousText = el.textContent
+      if (type === 'key') el.textContent = 'Проверяю…'
       try {
         Object.assign(
           state,
@@ -451,7 +514,12 @@ async function act(type, id, el) {
         )
         settings()
         notice(type === 'key' ? 'Ключ проверен и подключён.' : 'Ключ удалён.')
+      } catch (e) {
+        status.textContent = e.message
+        status.hidden = false
+        status.scrollIntoView({ block: 'nearest' })
       } finally {
+        el.textContent = previousText
         el.disabled = false
       }
       return
@@ -648,6 +716,7 @@ document.addEventListener('keydown', (e) => {
   if (dialog.open) {
     if (e.key === 'Enter' && e.target.id === 'name') $('#body .primary')?.click()
     if (e.key === 'Enter' && e.target.id === 'filter') $('.choices button')?.click()
+    if (e.key === 'Enter' && e.target.type === 'password') e.target.nextElementSibling.click()
     return
   }
   if (e.ctrlKey && ['n', 'k'].includes(e.key.toLowerCase())) {
@@ -666,17 +735,15 @@ window.addEventListener('resize', () => {
 window.harness.watch(async (data) => {
   if (!state) return
   if (data.info) {
-    const wasLoggedIn = state.account.loggedIn
     Object.assign(state, data.info)
     renderNav()
     renderBar()
     if (
-      !wasLoggedIn &&
-      state.account.loggedIn &&
       dialog.open &&
       $('#openai') &&
-      !$('#openai').value &&
-      !$('#openrouter').value
+      ![...dialog.querySelectorAll('input[type=password]')].some(
+        (input) => input.value || input === document.activeElement
+      )
     )
       settings()
   }

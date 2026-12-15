@@ -15,6 +15,12 @@ dialog.showMessageBox = async (_win, options) => ({
   response: options.message.startsWith('Полный доступ для') ? 1 : 0,
 })
 global.fetch = async (url, params) => {
+  if (url === 'https://opencode.ai/console/api/v1/models')
+    return Response.json({
+      'opencode-go': {
+        models: { fixture: { id: 'fixture', type: 'chat', modalities: { output: ['text'] } } },
+      },
+    })
   if (url === 'https://api.openai.com/v1/models') return Response.json({ data: [{ id: 'gpt-fixture' }] })
   if (url === 'https://api.openai.com/v1/chat/completions') {
     assert.equal(JSON.parse(params.body).messages.at(-1).content, 'Привет')
@@ -72,6 +78,16 @@ app.on('browser-window-created', (_, win) => {
       assert.equal(await js('state.full.includes(current)'), false)
       await click('#account')
       await shot('Connections')
+      await click('[data-act=ocModels]')
+      await wait('!!document.querySelector(\'[data-act=setModel][data-id^="opencode:opencode-go/"]\')')
+      await click('dialog [data-act=settings]')
+      await js('document.querySelector("#ocapi").value="oc_sk_fixture_for_tests"')
+      await click('[data-act=key][data-id=ocapi]')
+      await wait("state.providers.connected.includes('ocapi')")
+      await click('[data-act=apiModels]')
+      await click('[data-id="ocapi:go/fixture"]')
+      await wait("chat().route==='ocapi:go/fixture'")
+      await click('#account')
       await js('document.querySelector("#openai").value="test-fixture-123456789"')
       await click('[data-act=key][data-id=openai]')
       await wait("state.providers.connected.includes('openai')")
