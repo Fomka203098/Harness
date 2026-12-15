@@ -6,6 +6,18 @@ if [ ! -x node_modules/electron/dist/electron ]; then
   npm ci --no-audit --no-fund
   node_modules/.bin/electron --version
 fi
+# Ubuntu can restrict unprivileged user namespaces for applications launched from the desktop.
+# Prefer a system-installed Chromium helper with its original ownership and permissions.
+helper=node_modules/electron/dist/chrome-sandbox
+if [ -f "$helper" ] && [ ! -u "$helper" ] && [ ! -L "$helper" ] && [ ! -e "$helper.bundled" ]; then
+  for system_helper in /usr/lib/chromium/chrome-sandbox /opt/google/chrome/chrome-sandbox; do
+    if [ -x "$system_helper" ] && [ "$(stat -Lc '%u:%a' "$system_helper")" = 0:4755 ]; then
+      mv "$helper" "$helper.bundled"
+      ln -s "$system_helper" "$helper"
+      break
+    fi
+  done
+fi
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 mkdir -p outputs "$apps"
 cat > outputs/harness.desktop <<DESKTOP
