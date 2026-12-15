@@ -1,9 +1,0 @@
-node_modules/
-outputs/
-work/
-dist/
-.env*
-*.sqlite*
-*.db
-*.log
-__pycache__/
