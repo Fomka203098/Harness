@@ -63,7 +63,11 @@ app.on('browser-window-created', (_, win) => {
       fs.writeFileSync('outputs/' + name + '.png', (await win.webContents.capturePage()).toPNG())
     }
     try {
-      await wait('!!state && state.account.loggedIn && !!document.querySelector("#appearanceBtn svg")')
+      await wait(
+        '!!state && state.account.loggedIn && !!document.querySelector("#appearanceBtn svg") && !!document.querySelector("#appearanceSide svg")'
+      )
+      assert.equal(await js("document.querySelector('#appearanceBtn').innerText.trim()"), 'Настройка')
+      assert.match(await js("document.querySelector('#appearanceSide').innerText"), /Настройка Harness/)
       await js(
         "promptBox.value='Привет';promptBox.dispatchEvent(new Event('input'));document.querySelector('#send').click()"
       )
@@ -71,11 +75,14 @@ app.on('browser-window-created', (_, win) => {
       // Defaults.
       assert.equal(await js("document.body.dataset.theme"), 'dark')
       assert.equal(await js("document.documentElement.style.getPropertyValue('--accent')"), '#6ea8fe')
-      // Open customization dialog.
-      await js("document.querySelector('#appearanceBtn').click()")
+      // Open customization dialog from the visible sidebar entry.
+      await js("document.querySelector('#appearanceSide').click()")
       await wait("document.querySelector('dialog').open && document.querySelector('#heading').textContent === 'Настройка Harness'")
       assert.equal(await js("document.querySelectorAll('.themeChoice').length"), 5)
+      assert.equal(await js("document.querySelectorAll('.themeSwatch').length"), 5)
       assert.equal(await js("document.querySelectorAll('.accentDot').length"), 8)
+      assert.equal(await js("!!document.querySelector('.apPreview')"), true)
+      assert.equal(await js("!!document.querySelector('#apPromptOut')"), true)
       // Light theme.
       await js("document.querySelector('.themeChoice[data-id=\"light\"]').click()")
       await wait("document.body.dataset.theme === 'light'")
@@ -104,6 +111,7 @@ app.on('browser-window-created', (_, win) => {
         "(()=>{const t=document.querySelector('#apPrompt');t.value='Отвечай кратко и показывай итоги карточкой.';t.dispatchEvent(new Event('change',{bubbles:true}))})()"
       )
       await wait("state.customPrompt === 'Отвечай кратко и показывай итоги карточкой.'")
+      assert.equal(await js("document.querySelector('#apPromptOut').textContent"), '43 / 4000')
       await shot('Appearance')
       await js("document.querySelector('[data-act=\"close\"]').click()")
       await wait("!document.querySelector('dialog').open")
@@ -137,6 +145,18 @@ app.on('browser-window-created', (_, win) => {
       assert.equal(await js("document.body.dataset.density"), 'normal')
       await wait("!!document.querySelector('#apPrompt')")
       assert.equal(await js("document.querySelector('#apPrompt').value"), 'Отвечай кратко и показывай итоги карточкой.')
+      // The customization is also reachable from the Connections dialog and Ctrl+,.
+      await js("document.querySelector('dialog [data-act=\"close\"]').click()")
+      await wait("!document.querySelector('dialog').open")
+      await js("document.querySelector('#account').click()")
+      await wait("document.querySelector('dialog').open && document.querySelector('#heading').textContent === 'Подключения'")
+      assert.match(await js("document.querySelector('dialog .apLink').innerText"), /Настройка Harness/)
+      await js("document.querySelector('dialog .apLink').click()")
+      await wait("document.querySelector('#heading').textContent === 'Настройка Harness' && !!document.querySelector('.apPreview')")
+      await js("document.querySelector('dialog button[data-act=\"close\"]').click()")
+      await wait("!document.querySelector('dialog').open")
+      await js("document.dispatchEvent(new KeyboardEvent('keydown', { key: ',', code: 'Comma', ctrlKey: true, bubbles: true }))")
+      await wait("document.querySelector('dialog').open && document.querySelector('#heading').textContent === 'Настройка Harness'")
       console.log('Appearance UI passed')
       app.exit(0)
     } catch (e) {

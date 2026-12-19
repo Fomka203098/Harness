@@ -582,11 +582,13 @@ function notice(text) {
   }, 5500)
 }
 function popup(heading, body) {
+  dialog.classList.remove('apDialog')
+  $('#body').className = ''
   $('#heading').textContent = heading
   $('#body').innerHTML = body + '<div class="notice" id="notice" hidden></div>'
   if (!dialog.open) dialog.showModal()
   icons()
-  $('#body input:not([type=password])')?.focus()
+  $('#body input:not([type=password]):not([type=color]):not([type=range])')?.focus()
 }
 function popover(el, html) {
   const box = el.getBoundingClientRect()
@@ -2156,13 +2158,18 @@ function settings() {
       '<p>Создайте личный токен с доступом к нужным репозиториям. Токен хранится только в Harness и не передаётся в чаты.</p>'
   popup(
     'Подключения',
-    row(
-      'circle-user-round',
-      'ChatGPT',
-      a.loggedIn ? 'Вход через Codex · ' + (a.plan || 'Подключено') : a.error || 'Подписка ChatGPT',
-      a.loggedIn ? 'refresh' : 'login',
-      a.loggedIn ? 'Обновить' : 'Войти'
-    ) +
+    '<button type="button" class="apLink" data-act="appearance">' +
+      icon('palette') +
+      label('Настройка Harness', 'Тема, шрифт, ширина ленты и инструкция для ИИ') +
+      icon('chevron-right') +
+      '</button><hr>' +
+      row(
+        'circle-user-round',
+        'ChatGPT',
+        a.loggedIn ? 'Вход через Codex · ' + (a.plan || 'Подключено') : a.error || 'Подписка ChatGPT',
+        a.loggedIn ? 'refresh' : 'login',
+        a.loggedIn ? 'Обновить' : 'Войти'
+      ) +
       '<hr>' +
       githubSection +
       '<hr>' +
@@ -2260,44 +2267,67 @@ function setAppearance(values) {
 }
 function appearanceDialog() {
   const a = { ...appearanceDefaults, ...(state.appearance || {}) }
+  const promptLength = String(state.customPrompt || '').length
+  const themeCards = themeChoices
+    .map(
+      ([id, text]) =>
+        '<button type="button" class="themeChoice' +
+        (a.theme === id ? ' active' : '') +
+        '" data-act="pickTheme" data-id="' +
+        id +
+        '" title="' +
+        esc(text) +
+        '"><span class="themeSwatch" data-theme-dot="' +
+        id +
+        '" aria-hidden="true"></span><span class="themeName">' +
+        esc(text) +
+        '</span></button>'
+    )
+    .join('')
+  const accentDots = accentPresets
+    .map(
+      (color) =>
+        '<button type="button" class="accentDot' +
+        (String(a.accent).toLowerCase() === color ? ' active' : '') +
+        '" data-act="pickAccent" data-id="' +
+        color +
+        '" style="--dot:' +
+        color +
+        '" title="' +
+        color +
+        '" aria-label="Акцент ' +
+        color +
+        '"></button>'
+    )
+    .join('')
+  const densities = [
+    ['normal', 'Обычная'],
+    ['compact', 'Компактная'],
+  ]
+    .map(
+      ([id, text]) =>
+        '<button type="button" class="segChoice' +
+        (a.density === id ? ' active' : '') +
+        '" data-act="pickDensity" data-id="' +
+        id +
+        '">' +
+        text +
+        '</button>'
+    )
+    .join('')
   popup(
     'Настройка Harness',
-    '<div class="apSection"><div class="apLabel">Тема</div><div class="themeChoices">' +
-      themeChoices
-        .map(
-          ([id, text]) =>
-            '<button type="button" class="themeChoice' +
-            (a.theme === id ? ' active' : '') +
-            '" data-act="pickTheme" data-id="' +
-            id +
-            '"><span class="themeDot" data-theme-dot="' +
-            id +
-            '"></span><span>' +
-            esc(text) +
-            '</span></button>'
-        )
-        .join('') +
+    '<p class="apIntro">Меняйте оформление под себя — изменения применяются сразу и сохраняются автоматически.</p>' +
+      '<div class="apGrid">' +
+      '<div class="apCol">' +
+      '<div class="apSection"><div class="apLabel">Тема <span class="apHint">Цветовая схема всего интерфейса</span></div><div class="themeChoices">' +
+      themeCards +
       '</div></div>' +
-      '<div class="apSection"><div class="apLabel">Акцентный цвет</div><div class="accentChoices">' +
-      accentPresets
-        .map(
-          (color) =>
-            '<button type="button" class="accentDot' +
-            (String(a.accent).toLowerCase() === color ? ' active' : '') +
-            '" data-act="pickAccent" data-id="' +
-            color +
-            '" style="--dot:' +
-            color +
-            '" title="' +
-            color +
-            '" aria-label="Акцент ' +
-            color +
-            '"></button>'
-        )
-        .join('') +
-      '<input type="color" id="apAccent" value="' +
+      '<div class="apSection"><div class="apLabel">Акцентный цвет <span class="apHint">Кнопки, выделение и активные элементы</span></div><div class="accentChoices">' +
+      accentDots +
+      '<label class="apCustomColor" title="Выбрать свой цвет"><input type="color" id="apAccent" value="' +
       esc(a.accent) +
-      '" title="Свой цвет" aria-label="Свой акцентный цвет"></div></div>' +
+      '" aria-label="Свой акцентный цвет"><span>Свой</span></label></div></div>' +
       '<div class="apSection"><div class="apRow"><label for="apFont">Размер текста ответов</label><output id="apFontOut">' +
       a.fontSize +
       ' px</output></div><input type="range" id="apFont" min="12" max="18" step="1" value="' +
@@ -2308,35 +2338,37 @@ function appearanceDialog() {
       ' px</output></div><input type="range" id="apWidth" min="640" max="1100" step="20" value="' +
       a.width +
       '"></div>' +
-      '<div class="apSection"><div class="apLabel">Плотность</div><div class="segChoices">' +
-      [
-        ['normal', 'Обычная'],
-        ['compact', 'Компактная'],
-      ]
-        .map(
-          ([id, text]) =>
-            '<button type="button" class="segChoice' +
-            (a.density === id ? ' active' : '') +
-            '" data-act="pickDensity" data-id="' +
-            id +
-            '">' +
-            text +
-            '</button>'
-        )
-        .join('') +
-      '</div></div><hr>' +
-      '<div class="apSection"><div class="apLabel">Дополнительная инструкция для ИИ</div><textarea id="apPrompt" rows="3" maxlength="4000" placeholder="Например: отвечай кратко и используй таблицы для сравнений…">' +
+      '<div class="apSection"><div class="apLabel">Плотность <span class="apHint">Расстояние между сообщениями</span></div><div class="segChoices">' +
+      densities +
+      '</div></div>' +
+      '</div>' +
+      '<div class="apCol apColSide">' +
+      '<div class="apPreview" aria-hidden="true">' +
+      '<div class="apPreviewSide"><span class="apPrevBrand"></span><span class="apPrevLine active"></span><span class="apPrevLine"></span><span class="apPrevLine short"></span></div>' +
+      '<div class="apPreviewMain"><div class="apPreviewHead"><strong>Предпросмотр</strong><span>Тема · шрифт · плотность</span></div>' +
+      '<div class="apPreviewMsgs"><div class="apPrevMsg user">Ваше сообщение</div><div class="apPrevMsg assistant"><b>Ответ ИИ</b><p>Пример текста ответа и <span class="apPrevLink">акцентная ссылка</span>.</p></div></div>' +
+      '<div class="apPrevComposer"><span>Сообщение агенту…</span><b class="apPrevSend">↑</b></div></div>' +
+      '</div>' +
+      '<div class="apSection apPromptSection"><div class="apRow"><label for="apPrompt">Дополнительная инструкция для ИИ</label><output id="apPromptOut">' +
+      promptLength +
+      ' / 4000</output></div><textarea id="apPrompt" rows="4" maxlength="4000" placeholder="Например: отвечай кратко и используй таблицы для сравнений…">' +
       esc(state.customPrompt || '') +
       '</textarea><p>Добавляется к системной подсказке ChatGPT/Codex, OpenCode и API-моделей. Пустое поле — стандартные правила оформления.</p></div>' +
-      '<div class="line end"><button type="button" data-act="appearanceReset">Сбросить оформление</button><button type="button" class="primary" data-act="close">Готово</button></div>'
+      '</div>' +
+      '</div>' +
+      '<div class="line end apFooter"><button type="button" data-act="appearanceReset">Сбросить оформление</button><button type="button" class="primary" data-act="close">Готово</button></div>'
   )
+  dialog.classList.add('apDialog')
+  $('#body').classList.add('apBody')
   let promptTimer
   const savePrompt = () => persistAppearance({ customPrompt: $('#apPrompt').value })
   $('#apPrompt').oninput = () => {
+    $('#apPromptOut').textContent = $('#apPrompt').value.length + ' / 4000'
     clearTimeout(promptTimer)
     promptTimer = setTimeout(savePrompt, 350)
   }
   $('#apPrompt').onchange = () => {
+    $('#apPromptOut').textContent = $('#apPrompt').value.length + ' / 4000'
     clearTimeout(promptTimer)
     savePrompt()
   }
@@ -2547,7 +2579,6 @@ async function act(type, id, el) {
       return
     case 'appearanceReset':
       setAppearance({ ...appearanceDefaults })
-      dialog.close()
       appearanceDialog()
       return
     case 'queue':
@@ -2868,6 +2899,11 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && e.target.id === 'name') $('#body .primary')?.click()
     if (e.key === 'Enter' && e.target.id === 'filter') $('.choices button')?.click()
     if (e.key === 'Enter' && e.target.type === 'password') e.target.nextElementSibling.click()
+    return
+  }
+  if ((e.ctrlKey || e.metaKey) && (e.key === ',' || e.code === 'Comma')) {
+    e.preventDefault()
+    appearanceDialog()
     return
   }
   if (e.ctrlKey && ['n', 'k'].includes(e.key.toLowerCase())) {
