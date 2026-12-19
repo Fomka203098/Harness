@@ -19,7 +19,9 @@ process.env.OPENCODE_DISABLE_MODELS_FETCH = 'true'
 process.env.NO_PROXY = '127.0.0.1,localhost'
 const { Codex } = require('../src/codex.cjs')
 const { Providers } = require('../src/providers.cjs')
+let steeredBody, delivery, sendNote
 let next,
+  completed = false,
   serial = 0,
   ocRequests = 0
 const server = http.createServer(async (req, res) => {
@@ -28,10 +30,37 @@ const server = http.createServer(async (req, res) => {
   if (req.url.endsWith('chat/completions')) {
     ocRequests++
     const body = JSON.parse(data)
-    assert.equal(body.model, 'fixture')
-    assert.ok(!body.tools?.some((t) => ['bash', 'read', 'write', 'edit'].includes(t.function?.name)))
+    if (body.model === 'reader-fixture') {
+      const names = body.tools.map((t) => t.function.name)
+      assert.ok(
+        names.includes('read') &&
+          !names.some((n) => ['shell', 'bash', 'edit', 'write', 'webfetch'].includes(n)),
+        names.join(',')
+      )
+    } else if (body.model === 'agent-fixture') {
+      if (data.includes('live-note')) steeredBody = data
+
+      const names = body.tools.map((t) => t.function.name)
+      assert.ok(
+        (names.includes('shell') || names.includes('bash')) && names.includes('webfetch'),
+        names.join(',')
+      )
+    } else {
+      assert.equal(body.model, 'fixture')
+      assert.ok(
+        !body.tools?.some((t) => ['shell', 'bash', 'read', 'write', 'edit'].includes(t.function?.name))
+      )
+    }
     res.setHeader('content-type', 'text/event-stream')
-    for (const delta of [{ role: 'assistant', content: 'Ответ модели' }, {}])
+    const deltas = [
+      { role: 'assistant' },
+      { reasoning_content: 'Мысль' },
+      { content: 'Ответ ' },
+      { content: 'модели' },
+      {},
+    ]
+    for (const delta of deltas) {
+      await new Promise((resolve) => setTimeout(resolve, 260))
       res.write(
         'data: ' +
           JSON.stringify({
@@ -39,10 +68,12 @@ const server = http.createServer(async (req, res) => {
             object: 'chat.completion.chunk',
             created: Math.floor(Date.now() / 1000),
             model: body.model,
-            choices: [{ index: 0, delta, finish_reason: delta.content ? null : 'stop' }],
+            choices: [{ index: 0, delta, finish_reason: Object.keys(delta).length ? null : 'stop' }],
           }) +
           '\n\n'
       )
+    }
+    completed = true
     return res.end('data: [DONE]\n\n')
   }
   if (!req.url.includes('responses')) {
@@ -112,7 +143,19 @@ server.listen(0, '127.0.0.1', async () => {
       sandbox_permissions: 'require_escalated',
       justification: 'Создать тестовый файл?',
     }
-    await test('exec_command', command, { confirm: async () => false })
+    let steer,
+      delivered = false
+    await test('exec_command', command, {
+      onSteer: (fn) => {
+        steer = fn
+      },
+      confirm: async () => {
+        await steer('Also check the result')
+        delivered = true
+        return false
+      },
+    })
+    assert.ok(delivered)
     assert.equal(fs.existsSync(path.join(root, 'test.txt')), false)
     await test('exec_command', command)
     assert.equal(approvals, 1)
@@ -134,7 +177,19 @@ server.listen(0, '127.0.0.1', async () => {
     assert.equal(asked, 0)
     await test('consult_model', { task: 'текст' }, { helper })
     assert.equal(asked, 1)
-    console.log('Codex · permissions, file writes, memory and assistant delegation passed')
+    let askedUser = ''
+    await test(
+      'ask_user',
+      { question: 'Продолжить?' },
+      {
+        ask: async (question) => {
+          askedUser = question
+          return 'Да'
+        },
+      }
+    )
+    assert.equal(askedUser, 'Продолжить?')
+    console.log('Codex · permissions, file writes, memory, questions and assistant delegation passed')
     const dir = path.join(process.env.XDG_CONFIG_HOME, 'opencode')
     fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(
@@ -145,7 +200,11 @@ server.listen(0, '127.0.0.1', async () => {
             npm: '@ai-sdk/openai-compatible',
             name: 'Fixture',
             options: { baseURL: base, apiKey: 'test' },
-            models: { fixture: { name: 'Fixture' } },
+            models: {
+              fixture: { name: 'Fixture' },
+              'reader-fixture': { name: 'Reader' },
+              'agent-fixture': { name: 'DeepSeek Fixture' },
+            },
           },
         },
         enabled_providers: ['fixture'],
@@ -154,17 +213,71 @@ server.listen(0, '127.0.0.1', async () => {
     )
     const p = new Providers({ all: () => [] }, { isEncryptionAvailable: () => false })
     p.models.opencode = ['fixture/fixture']
+    const events = []
     const answer = await p.answer(
       'opencode:fixture/fixture',
       [{ role: 'user', content: 'Проверка' }],
-      AbortSignal.timeout(35000)
+      AbortSignal.timeout(35000),
+      false,
+      undefined,
+      {
+        emit: (e) => events.push({ ...e, completed }),
+      }
     )
     assert.equal(answer, 'Ответ модели')
     assert.equal(ocRequests, 1)
-    console.log('OpenCode · one text request passed')
+    assert.ok(events.some((e) => e.type === 'reasoning_delta' && e.text === 'Мысль' && !e.completed))
+    assert.ok(events.some((e) => e.type === 'content_delta' && e.text === 'Ответ ' && !e.completed))
+    p.models.opencode.push('fixture/agent-fixture')
+    const agentAnswer = await p.answer(
+      'opencode:fixture/agent-fixture',
+      [{ role: 'user', content: 'Проверка' }],
+      AbortSignal.timeout(35000),
+      false,
+      'chat',
+      {
+        full: true,
+        cwd: root,
+        onSteer: (fn) => {
+          sendNote = fn
+        },
+        emit: (e) => {
+          if (e.type === 'content_delta' && !delivery)
+            delivery = sendNote('live-note', [
+              {
+                name: 'sample.png',
+                mime: 'image/png',
+                data: Buffer.from(
+                  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+                  'base64'
+                ),
+              },
+            ]).catch((e) => e)
+        },
+      }
+    )
+    assert.ok(delivery)
+    assert.equal(await delivery, undefined)
+    assert.ok(steeredBody, 'model must receive the note')
+    assert.match(steeredBody, /image_url|sample.png/)
+    assert.equal(agentAnswer, 'Ответ модели')
+    p.models.opencode.push('fixture/reader-fixture')
+    assert.equal(
+      await p.answer(
+        'opencode:fixture/reader-fixture',
+        [{ role: 'user', content: 'Test' }],
+        AbortSignal.timeout(35000),
+        false,
+        'chat',
+        { emit: () => {}, readOnly: true, cwd: root }
+      ),
+      'Ответ модели'
+    )
+    assert.ok(fs.existsSync(root))
+    console.log('OpenCode · text and OpenCode agent profiles passed')
   } finally {
     c.close()
     server.close()
-    fs.rmSync(root, { recursive: true, force: true })
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
   }
 })

@@ -63,18 +63,54 @@ class Library {
       CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, title TEXT NOT NULL, folder TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, project TEXT REFERENCES projects(id) ON DELETE CASCADE,
         title TEXT NOT NULL, updated INTEGER, route TEXT DEFAULT 'codex:', helper TEXT DEFAULT '',
-        memory INTEGER DEFAULT 1, source TEXT UNIQUE);
+        memory INTEGER DEFAULT 1, source TEXT UNIQUE, created INTEGER);
       CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, chat TEXT REFERENCES chats(id) ON DELETE CASCADE,
-        role TEXT, text TEXT, model TEXT);
+        role TEXT, text TEXT, model TEXT, created INTEGER);
       CREATE INDEX IF NOT EXISTS history ON messages(chat,id);
+      CREATE TABLE IF NOT EXISTS run_events(
+        message INTEGER REFERENCES messages(id) ON DELETE CASCADE,
+        seq INTEGER, event TEXT NOT NULL, PRIMARY KEY(message,seq));
+      CREATE TABLE IF NOT EXISTS message_images(
+        message INTEGER REFERENCES messages(id) ON DELETE CASCADE,
+        seq INTEGER NOT NULL, slot INTEGER NOT NULL,
+        name TEXT NOT NULL, mime TEXT NOT NULL, bytes BLOB NOT NULL,
+        PRIMARY KEY(message,seq,slot));
+      CREATE TABLE IF NOT EXISTS chat_access(
+        chat TEXT PRIMARY KEY REFERENCES chats(id) ON DELETE CASCADE,
+        mode TEXT NOT NULL CHECK(mode IN ('full','reader')));
+      CREATE TRIGGER IF NOT EXISTS reset_chat_access AFTER UPDATE OF route,project ON chats
+        WHEN OLD.route IS NOT NEW.route OR OLD.project IS NOT NEW.project
+        BEGIN DELETE FROM chat_access WHERE chat=NEW.id; END;
       CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY, value BLOB);
+      CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `)
+    for (const [table, fallback] of [
+      ['chats', 'updated'],
+      ['messages', '(SELECT updated FROM chats WHERE chats.id=messages.chat)'],
+    ]) {
+      if (!this.all(`PRAGMA table_info(${table})`).some((column) => column.name === 'created')) {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN created INTEGER`)
+        this.db.exec(`UPDATE ${table} SET created=${fallback} WHERE created IS NULL`)
+      }
+    }
   }
   all(sql, ...args) {
     return this.db.prepare(sql).all(...args)
   }
   run(sql, ...args) {
     return this.db.prepare(sql).run(...args)
+  }
+  setting(key) {
+    return this.all('SELECT value FROM settings WHERE key=?', key)[0]?.value
+  }
+  setSetting(key, value) {
+    if (value == null) this.run('DELETE FROM settings WHERE key=?', key)
+    else this.run('INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)', key, String(value))
+  }
+  access(id, mode) {
+    if (mode === null) this.run('DELETE FROM chat_access WHERE chat=?', id)
+    else if (mode) this.run('INSERT OR REPLACE INTO chat_access VALUES(?,?)', id, mode)
+    return this.all('SELECT mode FROM chat_access WHERE chat=?', id)[0]?.mode
   }
   list() {
     return {
@@ -97,30 +133,136 @@ class Library {
     if (!chat) throw Error('Чат не найден.')
     return chat
   }
-  createChat(project, title = 'Новый чат', updated = Date.now(), source = null) {
+  createChat(project, title = 'Новый чат', updated = Date.now(), source = null, route = 'codex:') {
     const id = randomUUID()
     this.run(
-      'INSERT INTO chats(id,project,title,updated,source) VALUES(?,?,?,?,?)',
+      'INSERT INTO chats(id,project,title,updated,source,created,route) VALUES(?,?,?,?,?,?,?)',
       id,
       project || null,
       title,
       updated,
-      source
+      source,
+      updated,
+      route || 'codex:'
     )
     return id
   }
   append(id, role, text, model = '') {
-    this.run('INSERT INTO messages(chat,role,text,model) VALUES(?,?,?,?)', id, role, text, model)
-    this.run(
-      "UPDATE chats SET updated=?,title=CASE WHEN title='Новый чат' AND ?='user' THEN ? ELSE title END WHERE id=?",
-      Date.now(),
+    const now = Date.now()
+    const row = this.run(
+      'INSERT INTO messages(chat,role,text,model,created) VALUES(?,?,?,?,?)',
+      id,
       role,
+      text,
+      model,
+      now
+    )
+    this.run(
+      "UPDATE chats SET updated=?,title=CASE WHEN title='Новый чат' AND ?='user' AND NOT EXISTS (SELECT 1 FROM messages WHERE chat=chats.id AND role='user' AND id < ?) THEN ? ELSE title END WHERE id=?",
+      now,
+      role,
+      row.lastInsertRowid,
       text.replace(/\s+/g, ' ').slice(0, 60),
       id
     )
+    return Number(row.lastInsertRowid)
+  }
+  saveImages(message, images, seq = 0) {
+    const allowed = { 'image/png': 1, 'image/jpeg': 1, 'image/webp': 1, 'image/gif': 1 }
+    if (!Array.isArray(images) || !images.length) return
+    const insert = this.db.prepare(
+      'INSERT OR REPLACE INTO message_images(message,seq,slot,name,mime,bytes) VALUES(?,?,?,?,?,?)'
+    )
+    for (const [slot, image] of images.entries()) {
+      const bytes = image?.bytes ?? image?.data
+      const mime = allowed[image?.mime] ? image.mime : null
+      if (!mime || !(bytes instanceof Uint8Array) || !bytes.length) continue
+      insert.run(
+        message,
+        seq,
+        slot,
+        String(image.name || 'image').replace(/[\x00-\x1f]/g, '_').slice(-200),
+        mime,
+        bytes
+      )
+    }
+  }
+  saveEvents(message, events) {
+    const insert = this.db.prepare('INSERT INTO run_events VALUES(?,?,?)')
+    const insertImage = this.db.prepare(
+      'INSERT OR REPLACE INTO message_images(message,seq,slot,name,mime,bytes) VALUES(?,?,?,?,?,?)'
+    )
+    const allowed = { 'image/png': 1, 'image/jpeg': 1, 'image/webp': 1, 'image/gif': 1 }
+    this.db.exec('BEGIN')
+    try {
+      for (const event of events) {
+        const saved = { ...event }
+        if (Array.isArray(event.images) && event.images.length) {
+          const images = []
+          event.images.forEach((image, index) => {
+            const slot = Number.isInteger(image?.slot) ? image.slot : index
+            const bytes = image?.bytes ?? image?.data
+            const mime = allowed[image?.mime] ? image.mime : null
+            const name = String(image?.name || 'image').replace(/[\x00-\x1f]/g, '_').slice(-200)
+            if (mime && bytes instanceof Uint8Array && bytes.length) {
+              insertImage.run(message, event.seq, slot, name, mime, bytes)
+              images.push({ slot, name, mime, size: bytes.length })
+            }
+          })
+          saved.images = images
+        }
+        insert.run(message, event.seq, JSON.stringify(saved))
+      }
+      this.db.exec('COMMIT')
+    } catch (e) {
+      this.db.exec('ROLLBACK')
+      throw e
+    }
   }
   messages(id) {
-    return this.all('SELECT role,text,model FROM messages WHERE chat=? ORDER BY id', id)
+    const runs = new Map()
+    for (const row of this.all(
+      'SELECT message,event FROM run_events JOIN messages ON messages.id=message WHERE chat=? ORDER BY message,seq',
+      id
+    )) {
+      if (!runs.has(row.message)) runs.set(row.message, [])
+      runs.get(row.message).push(JSON.parse(row.event))
+    }
+    const images = new Map()
+    for (const row of this.all(
+      'SELECT i.message,i.seq,i.slot,i.name,i.mime,length(i.bytes) size FROM message_images i JOIN messages m ON m.id=i.message WHERE m.chat=? ORDER BY i.message,i.seq,i.slot',
+      id
+    )) {
+      if (!images.has(row.message)) images.set(row.message, [])
+      images.get(row.message).push(row)
+    }
+    return this.all('SELECT id,role,text,model,created FROM messages WHERE chat=? ORDER BY id', id).map(
+      ({ id: message, ...row }) => {
+        const events = runs.get(message)
+        const rowImages = images.get(message)
+        return {
+          id: message,
+          ...row,
+          ...(rowImages ? { images: rowImages } : {}),
+          ...(events ? { run: { message, events } } : {}),
+        }
+      }
+    )
+  }
+  images(id) {
+    return this.all(
+      'SELECT i.message,i.seq,i.slot,i.name,i.mime,length(i.bytes) size,i.bytes FROM message_images i JOIN messages m ON m.id=i.message WHERE m.chat=? ORDER BY i.message,i.seq,i.slot',
+      id
+    ).map((row) => ({
+      key: row.message + '-' + row.seq + '-' + row.slot,
+      message: row.message,
+      seq: row.seq,
+      slot: row.slot,
+      name: row.name,
+      mime: row.mime,
+      size: row.size,
+      bytes: row.bytes,
+    }))
   }
   context(id) {
     const rows = this.all(
@@ -180,11 +322,12 @@ class Library {
         first ||= id
         for (const m of rows)
           this.run(
-            'INSERT INTO messages(chat,role,text,model) VALUES(?,?,?,?)',
+            'INSERT INTO messages(chat,role,text,model,created) VALUES(?,?,?,?,?)',
             id,
             m.role,
             m.text,
-            'ChatGPT'
+            'ChatGPT',
+            Number(chat.update_time) * 1000 || Date.now()
           )
         count++
       }

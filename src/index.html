@@ -4,13 +4,15 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'none'"
     />
     <title>Harness</title>
+    <link rel="stylesheet" href="../node_modules/katex/dist/katex.min.css" />
     <link rel="stylesheet" href="style.css" />
     <script defer src="../node_modules/lucide/dist/umd/lucide.min.js"></script>
     <script defer src="../node_modules/marked/marked.min.js"></script>
     <script defer src="../node_modules/dompurify/dist/purify.min.js"></script>
+    <script defer src="../node_modules/katex/dist/katex.min.js"></script>
     <script defer src="ui.js"></script>
   </head>
   <body>
@@ -43,13 +45,24 @@
       <header>
         <button data-act="collapse" title="Показать панель"><i data-lucide="panel-left"></i></button>
         <div id="crumb"></div>
+        <button data-act="appearance" id="appearanceBtn" title="Настройка Harness">
+          <i data-lucide="palette"></i>
+        </button>
+        <button data-act="context" id="context" title="Контекст сессии"></button>
         <button data-act="newHere" title="Новый чат здесь"><i data-lucide="square-pen"></i></button>
         <button data-act="settings" title="Подключения"><i data-lucide="sliders-horizontal"></i></button>
       </header>
       <div id="feed"><section id="messages"></section></div>
+      <button id="toBottom" type="button" hidden title="К последнему сообщению" aria-label="К последнему сообщению">
+        <i data-lucide="arrow-down"></i>
+      </button>
       <section id="entry">
         <div id="mark" aria-label="Harness"></div>
+        <div id="outbox" hidden aria-live="polite"></div>
         <div id="composer">
+          <input type="file" id="picker" hidden multiple />
+          <div id="attachments"></div>
+          <div id="quote" hidden></div>
           <textarea
             id="prompt"
             rows="2"
@@ -60,7 +73,10 @@
             <button data-act="tools" title="Действия"><i data-lucide="plus"></i></button>
             <button data-act="models" id="model"></button>
             <button data-act="rights" id="rights"></button>
-            <button data-act="helper" id="helper" title="Модель-помощник"></button>
+            <button data-act="helper" id="helper" title="Агенты"></button>
+            <button data-act="queue" id="queueSend" title="Поставить в очередь (Ctrl+Enter)" hidden>
+              <i data-lucide="list-plus"></i>
+            </button>
             <button id="send" data-act="send" title="Отправить"></button>
           </div>
         </div>
@@ -68,10 +84,18 @@
           <button data-act="chooseProject" id="location"></button>
           <span class="slash">/</span
           ><button data-act="folder" title="Открыть папку"><i data-lucide="monitor"></i>Локально</button>
+          <div id="speed" aria-live="polite"></div>
           <button data-act="memory" id="memory"></button>
         </footer>
       </section>
     </main>
+    <div id="panel" hidden>
+      <div class="panelHead">
+        <span class="panelTab"><i data-lucide="gauge"></i>Контекст</span>
+        <button data-act="context" title="Закрыть панель"><i data-lucide="x"></i></button>
+      </div>
+      <div id="panelBody"></div>
+    </div>
     <div id="menu" hidden></div>
     <dialog>
       <div class="dialogHead">
@@ -80,6 +104,26 @@
       </div>
       <div id="body"></div>
     </dialog>
+    <div id="viewer" hidden role="dialog" aria-modal="true" aria-label="Просмотр изображения">
+      <div class="viewer-box">
+        <img id="viewerImage" alt="" />
+        <div class="viewer-bar">
+          <span id="viewerCaption"></span>
+          <button data-act="closeViewer" title="Закрыть"><i data-lucide="x"></i></button>
+        </div>
+      </div>
+    </div>
+    <div id="selectAsk" class="select-ask" hidden role="toolbar" aria-label="Спросить о выделенном фрагменте">
+      <button type="button" data-quote="ask" title="Прикрепить фрагмент и задать вопрос">
+        <i data-lucide="message-circle-question"></i><span>Спросить</span>
+      </button>
+      <button type="button" data-quote="explain" title="Попросить объяснить фрагмент">
+        <i data-lucide="lightbulb"></i><span>Объяснить</span>
+      </button>
+      <button type="button" data-quote="translate" title="Попросить перевести фрагмент">
+        <i data-lucide="languages"></i><span>Перевести</span>
+      </button>
+    </div>
     <div id="toast" hidden></div>
   </body>
 </html>

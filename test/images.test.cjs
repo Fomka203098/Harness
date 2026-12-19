@@ -1,0 +1,65 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const { Library } = require('../src/library.cjs')
+const { prepare } = require('../src/attachments.cjs')
+const { Codex } = require('../src/codex.cjs')
+
+test('library keeps user and tool images separate from event JSON', () => {
+  const library = new Library(':memory:')
+  const chat = library.createChat()
+  const user = library.append(chat, 'user', 'Фото\n📎 photo.png')
+  const png = fs.readFileSync('src/icon.png')
+  library.saveImages(user, [{ name: 'photo.png', mime: 'image/png', bytes: png }])
+  const assistant = library.append(chat, 'assistant', 'Вижу')
+  library.saveEvents(assistant, [
+    { seq: 1, type: 'tool_result', index: 1, text: 'Изображений: 1 · Queue.png', images: [{ name: 'Queue.png', mime: 'image/png', bytes: png }] },
+  ])
+  const rows = library.messages(chat)
+  assert.equal(rows[0].images[0].name, 'photo.png')
+  assert.equal(rows[0].images[0].seq, 0)
+  assert.deepEqual(rows[1].run.events[0].images, [{ slot: 0, name: 'Queue.png', mime: 'image/png', size: png.length }])
+  assert.equal('bytes' in rows[1].run.events[0].images[0], false)
+  const stored = library.images(chat)
+  assert.equal(stored.length, 2)
+  assert.equal(stored[0].key, user + '-0-0')
+  assert.equal(stored[1].key, assistant + '-1-0')
+  assert.deepEqual(Buffer.from(stored[0].bytes), png)
+  assert.deepEqual(Buffer.from(stored[1].bytes), png)
+  library.run('DELETE FROM chats WHERE id=?', chat)
+  assert.equal(library.all('SELECT * FROM message_images').length, 0)
+  library.db.close()
+})
+
+test('attachments keep bytes for history while API payloads still use data URLs', () => {
+  const png = fs.readFileSync('src/icon.png')
+  const raw = [{ name: 'photo.png', type: 'image/png', bytes: new Uint8Array(png) }]
+  const api = prepare('openai:fixture', raw)
+  assert.equal(api[0].image, true)
+  assert.equal(api[0].mime, 'image/png')
+  assert.deepEqual(Buffer.from(api[0].bytes), png)
+  assert.equal(api[0].part.image_url.url, 'data:image/png;base64,' + png.toString('base64'))
+  const disk = prepare('codex:', raw)
+  assert.equal(disk[0].mime, 'image/png')
+  assert.deepEqual(Buffer.from(disk[0].data), png)
+  assert.equal('part' in disk[0], false)
+})
+
+test('Codex imageView output becomes a tool result with the viewed image', async () => {
+  const client = new Codex(process.cwd())
+  const events = []
+  client.active = { thread: 't', tools: new Map(), notify: (event) => events.push(event) }
+  const item = { id: 'img', type: 'imageView', path: process.cwd() + '/src/icon.png' }
+  for (const method of ['item/started', 'item/completed'])
+    await client.receive({ method, params: { threadId: 't', item } })
+  assert.equal(events[0].type, 'tool_call_start')
+  assert.equal(events[1].type, 'tool_running')
+  assert.equal(events[1].activity.label, 'Просмотр')
+  assert.match(events[1].activity.target, /src\/icon\.png$/)
+  const result = events.find((event) => event.type === 'tool_result')
+  assert.ok(result)
+  assert.equal(result.text, 'Изображение: icon.png')
+  assert.equal(result.images.length, 1)
+  assert.equal(result.images[0].mime, 'image/png')
+  assert.deepEqual(result.images[0].bytes, fs.readFileSync('src/icon.png'))
+})

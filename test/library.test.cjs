@@ -7,6 +7,17 @@ const { zipSync, strToU8 } = require('fflate')
 const { Library } = require('../src/library.cjs')
 const { Providers } = require('../src/providers.cjs')
 
+function textStream(text) {
+  return new Response(
+    'data: ' +
+      JSON.stringify({
+        choices: [{ delta: { content: text }, finish_reason: 'stop' }],
+      }) +
+      '\n\ndata: [DONE]\n\n',
+    { headers: { 'Content-Type': 'text/event-stream' } }
+  )
+}
+
 test('project search excludes current, private and unrelated conversations', () => {
   const db = new Library(':memory:')
   const project = db.createProject('План', '/tmp')
@@ -70,11 +81,9 @@ test('validated key stays in process memory if secure storage unavailable', asyn
     requests.push(url)
     assert.equal(params.headers.Authorization, 'Bearer ' + key)
     assert.equal(params.redirect, 'error')
-    return Response.json(
-      url.endsWith('/chat/completions')
-        ? { choices: [{ message: { content: 'ok' } }] }
-        : { data: [{ id: 'foo/bar:free' }] }
-    )
+    return url.endsWith('/chat/completions')
+      ? textStream('ok')
+      : Response.json({ data: [{ id: 'foo/bar:free' }] })
   }
   await api.change('openrouter', key)
   assert.equal(await api.answer('openrouter:foo/bar:free', [{ role: 'user', content: 'Тест' }]), 'ok')
@@ -152,7 +161,8 @@ test('OpenCode Console validates credentials and keeps Go routing separate from 
     const body = JSON.parse(options.body)
     assert.equal(body.model, 'glm-test')
     assert.equal(options.headers['x-opencode-session'], url.includes('/go/') ? 'chat-id' : 'chat-id-helper')
-    return Response.json({ choices: [{ message: { content: 'ok' } }] })
+    assert.equal(body.stream, true)
+    return textStream('ok')
   }
   await assert.rejects(p.change('openrouter', key), /OpenCode/)
   assert.equal(urls.length, 0)
@@ -177,4 +187,74 @@ test('OpenCode Console validates credentials and keeps Go routing separate from 
   ])
   await p.change('ocapi', null)
   assert.throws(() => p.resolve('ocapi:go/glm-test'))
+})
+
+test('settings persist the last selected model and new chats accept a saved route', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'settings-'))
+  const file = path.join(dir, 'library.sqlite')
+  let db = new Library(file)
+  t.after(() => {
+    db.db.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  assert.equal(db.setting('lastModel'), undefined)
+  db.setSetting('lastModel', 'openai:gpt-test')
+  assert.equal(db.setting('lastModel'), 'openai:gpt-test')
+  const defaultChat = db.createChat(null)
+  assert.equal(db.chat(defaultChat).route, 'codex:')
+  const savedChat = db.createChat(null, undefined, undefined, undefined, 'openai:gpt-test')
+  assert.equal(db.chat(savedChat).route, 'openai:gpt-test')
+  db.db.close()
+  db = new Library(file)
+  assert.equal(db.setting('lastModel'), 'openai:gpt-test')
+  db.setSetting('lastModel', null)
+  assert.equal(db.setting('lastModel'), undefined)
+})
+
+test('library adds created timestamps to existing databases', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'legacy-'))
+  const file = path.join(dir, 'library.sqlite')
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const { DatabaseSync } = require('node:sqlite')
+  const old = new DatabaseSync(file)
+  old.exec(`
+    CREATE TABLE projects(id TEXT PRIMARY KEY, title TEXT NOT NULL, folder TEXT NOT NULL);
+    CREATE TABLE chats(id TEXT PRIMARY KEY, project TEXT REFERENCES projects(id) ON DELETE CASCADE,
+      title TEXT NOT NULL, updated INTEGER, route TEXT DEFAULT 'codex:', helper TEXT DEFAULT '',
+      memory INTEGER DEFAULT 1, source TEXT UNIQUE);
+    CREATE TABLE messages(id INTEGER PRIMARY KEY, chat TEXT REFERENCES chats(id) ON DELETE CASCADE,
+      role TEXT, text TEXT, model TEXT);
+    INSERT INTO chats(id,title,updated) VALUES('old','Старый чат',12345);
+    INSERT INTO messages(chat,role,text,model) VALUES('old','user','Привет','');
+  `)
+  old.close()
+  const library = new Library(file)
+  t.after(() => library.db.close())
+  assert.equal(library.chat('old').created, 12345)
+  const rows = library.messages('old')
+  assert.equal(rows[0].id, 1)
+  assert.equal(rows[0].created, 12345)
+})
+
+test('chat access survives messages and reopen, resets on model or project change', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'access-'))
+  const file = path.join(dir, 'library.sqlite')
+  let db = new Library(file)
+  t.after(() => {
+    db.db.close()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const id = db.createChat(null)
+  db.access(id, 'full')
+  db.append(id, 'user', 'One')
+  db.append(id, 'assistant', 'Two')
+  db.db.close()
+  db = new Library(file)
+  assert.equal(db.access(id), 'full')
+  assert.equal(db.access(db.createChat(null)), undefined)
+  db.run("UPDATE chats SET route='opencode:fixture' WHERE id=?", id)
+  assert.equal(db.access(id), undefined)
+  db.access(id, 'reader')
+  db.run('UPDATE chats SET project=? WHERE id=?', db.createProject('Another', dir), id)
+  assert.equal(db.access(id), undefined)
 })
